@@ -311,6 +311,101 @@
               </table>
             </div>
           </section>
+
+          <section class="panel" aria-label="Tools, Latency and Reliability">
+            <div class="panel-header">
+              <div class="panel-title-group">
+                <h2 class="panel-title" data-tip="tools_breakdown">Tools, Latency &amp; Reliability</h2>
+                <span id="tools-scope-tag" class="provenance-tag is-measured">Parent Breakdown</span>
+              </div>
+              <span id="tools-count-badge" class="panel-badge mono">0 calls</span>
+            </div>
+            <div class="kpi-strip-4" data-tip="tool_kpis">
+              <div class="mini-kpi">
+                <div class="mini-kpi-label">Total Calls</div>
+                <div id="tools-kpi-total" class="mini-kpi-val mono">0</div>
+                <div id="tools-kpi-total-sub" class="mini-kpi-sub mono">0 parent</div>
+              </div>
+              <div class="mini-kpi">
+                <div class="mini-kpi-label">Error Rate</div>
+                <div id="tools-kpi-err-rate" class="mini-kpi-val mono">0.0%</div>
+                <div id="tools-kpi-err-sub" class="mini-kpi-sub mono">0 errors</div>
+              </div>
+              <div class="mini-kpi">
+                <div class="mini-kpi-label">MCP Calls</div>
+                <div id="tools-kpi-mcp" class="mini-kpi-val mono">0</div>
+                <div id="tools-kpi-mcp-sub" class="mini-kpi-sub mono">External servers</div>
+              </div>
+              <div class="mini-kpi">
+                <div class="mini-kpi-label">Truncated</div>
+                <div id="tools-kpi-trunc" class="mini-kpi-val mono">0</div>
+                <div id="tools-kpi-trunc-sub" class="mini-kpi-sub mono">Output capped</div>
+              </div>
+            </div>
+            <div class="table-scroll has-mobile-hint mt-12">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Tool</th>
+                    <th>Category</th>
+                    <th class="num">Calls</th>
+                    <th class="num">Err</th>
+                    <th class="num">P95 / Max</th>
+                    <th class="num">Output</th>
+                    <th class="num" data-tip="carry_cost">Carry $</th>
+                  </tr>
+                </thead>
+                <tbody id="tools-tbody"></tbody>
+              </table>
+            </div>
+            <button id="tools-expand-btn" type="button" class="link-btn mt-8" hidden>Show all tools</button>
+
+            <details id="tools-highlights-details" class="disclosure mt-12">
+              <summary class="disclosure-summary compact-summary">
+                <div class="disclosure-left">
+                  <svg class="disclosure-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M6 4l4 4-4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"/>
+                  </svg>
+                  <span class="subpanel-title">Slowest &amp; Largest Tool Calls</span>
+                </div>
+                <span id="tools-highlights-badge" class="panel-badge mono">0 calls</span>
+              </summary>
+              <div class="highlights-two-col mt-8">
+                <div>
+                  <div class="subpanel-mini-heading">Slowest Calls</div>
+                  <div class="table-scroll">
+                    <table class="data-table is-compact">
+                      <thead>
+                        <tr>
+                          <th>Turn</th>
+                          <th>Tool &amp; Target</th>
+                          <th class="num">Duration</th>
+                          <th class="num">Output</th>
+                        </tr>
+                      </thead>
+                      <tbody id="slowest-tools-tbody"></tbody>
+                    </table>
+                  </div>
+                </div>
+                <div>
+                  <div class="subpanel-mini-heading">Largest Outputs</div>
+                  <div class="table-scroll">
+                    <table class="data-table is-compact">
+                      <thead>
+                        <tr>
+                          <th>Turn</th>
+                          <th>Tool &amp; Target</th>
+                          <th class="num">Output</th>
+                          <th class="num">Carry $</th>
+                        </tr>
+                      </thead>
+                      <tbody id="largest-tools-tbody"></tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </details>
+          </section>
         </div>
 
         <!-- RIGHT RECONCILIATION & DIAGNOSTICS RAIL -->
@@ -327,44 +422,110 @@
             <div id="agent-gate-footer" class="agent-gate-footer mono"></div>
           </section>
 
-          <section class="panel" aria-label="Context Breakdown and Waste Signals">
+          <section class="panel" aria-label="Skill Triggers and Slash Workflows">
             <div class="panel-header">
               <div class="panel-title-group">
-                <h2 class="panel-title" data-tip="context_breakdown">Context Breakdown &amp; Waste</h2>
+                <h2 class="panel-title" data-tip="skill_triggers">Skill Triggers &amp; Workflows</h2>
+                <span id="skills-baseline-note" class="sub-meta-pill mono" hidden>Baseline 0</span>
+              </div>
+              <span id="skills-count-badge" class="panel-badge mono">0 triggered</span>
+            </div>
+            <div id="slash-workflows-wrap" class="slash-wrap" hidden>
+              <div class="subpanel-mini-heading">Slash Workflows</div>
+              <div id="slash-workflows-list" class="pill-wrap"></div>
+            </div>
+            <div id="skills-empty-state" class="muted-sm" hidden>No skills or slash workflows triggered in this session yet.</div>
+            <div id="skills-table-wrap" class="table-scroll">
+              <table class="data-table is-compact">
+                <thead>
+                  <tr>
+                    <th>Skill</th>
+                    <th class="num">Reads</th>
+                    <th class="num">Est. Tok</th>
+                    <th class="num" data-tip="carry_cost">Carry $</th>
+                  </tr>
+                </thead>
+                <tbody id="skills-tbody"></tbody>
+              </table>
+            </div>
+            <button id="skills-expand-btn" type="button" class="link-btn mt-8" hidden>Show all skills</button>
+          </section>
+
+          <section class="panel" aria-label="Context Management and Waste Signals">
+            <div class="panel-header">
+              <div class="panel-title-group">
+                <h2 class="panel-title" data-tip="context_breakdown">Context Management &amp; Waste</h2>
                 <span class="provenance-tag is-estimated" data-tip="measured_vs_estimated">Estimated · Byte Ratio</span>
               </div>
               <span id="waste-total-badge" class="panel-badge is-warn mono" data-tip="avoidable_waste">Waste $0.000</span>
             </div>
             <div id="context-bar-strip" class="stacked-strip" aria-hidden="true"></div>
             <div id="context-categories-list" class="category-list"></div>
+
+            <div class="divider-line"></div>
+            <div class="subpanel-header">
+              <h3 class="subpanel-title" data-tip="top_context_consumers">Top Context Consumers</h3>
+              <span id="top-consumers-count" class="sub-meta-pill mono">0 items</span>
+            </div>
+            <div class="table-scroll">
+              <table class="data-table is-compact">
+                <thead>
+                  <tr>
+                    <th>Consumer</th>
+                    <th class="num">Calls</th>
+                    <th class="num">Injected</th>
+                    <th class="num" data-tip="carry_cost">Carry $</th>
+                  </tr>
+                </thead>
+                <tbody id="top-consumers-tbody"></tbody>
+              </table>
+            </div>
+            <button id="top-consumers-expand-btn" type="button" class="link-btn mt-8" hidden>Show all consumers</button>
+
+            <div class="divider-line"></div>
+            <div class="subpanel-header">
+              <h3 class="subpanel-title" data-tip="cold_miss_breakdown">Prefix Cache Cold Misses</h3>
+              <span id="cold-miss-summary-badge" class="sub-meta-pill mono">0 misses</span>
+            </div>
+            <div id="cold-miss-causes-list" class="pill-wrap"></div>
+            <details id="cold-miss-events-details" class="disclosure mt-8" hidden>
+              <summary class="disclosure-summary compact-summary">
+                <div class="disclosure-left">
+                  <svg class="disclosure-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M6 4l4 4-4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"/>
+                  </svg>
+                  <span class="subpanel-mini-heading">Parent Cold-Miss Turns</span>
+                </div>
+                <span id="cold-miss-events-count" class="sub-meta-pill mono">0 turns</span>
+              </summary>
+              <div class="table-scroll mt-8">
+                <table class="data-table is-compact">
+                  <thead>
+                    <tr>
+                      <th>Turn</th>
+                      <th>Cause</th>
+                      <th class="num">Prompt</th>
+                      <th class="num">Extra $</th>
+                    </tr>
+                  </thead>
+                  <tbody id="cold-miss-events-tbody"></tbody>
+                </table>
+              </div>
+            </details>
+
+            <div class="divider-line"></div>
+            <div class="subpanel-header">
+              <h3 class="subpanel-title" data-tip="duplicate_reads">Duplicate File-Range Reads</h3>
+              <span id="dup-reads-badge" class="sub-meta-pill mono">0 repeats</span>
+            </div>
+            <div id="dup-reads-list" class="dup-list"></div>
+
             <div class="divider-line"></div>
             <div class="subpanel-header">
               <h3 class="subpanel-title" data-tip="waste_signals">Waste Signals</h3>
               <button id="waste-expand-btn" type="button" class="link-btn" hidden>Show all</button>
             </div>
             <div id="waste-signals-list" class="signal-list"></div>
-          </section>
-
-          <section class="panel" aria-label="Tools Breakdown">
-            <div class="panel-header">
-              <h2 class="panel-title" data-tip="tools_breakdown">Tools &amp; Reliability</h2>
-              <span id="tools-count-badge" class="panel-badge mono">0 calls</span>
-            </div>
-            <div class="table-scroll">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>Tool</th>
-                    <th class="num">Calls</th>
-                    <th class="num">Err</th>
-                    <th class="num">Output</th>
-                    <th class="num" data-tip="carry_cost">Carry $</th>
-                  </tr>
-                </thead>
-                <tbody id="tools-tbody"></tbody>
-              </table>
-            </div>
-            <button id="tools-expand-btn" type="button" class="link-btn mt-8" hidden>Show all tools</button>
           </section>
         </div>
       </div>
@@ -456,6 +617,50 @@
                 </tr>
               </thead>
               <tbody id="history-tiers-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+
+      <div class="two-col-grid">
+        <section class="panel" aria-label="Cross-Session Tool Use">
+          <div class="panel-header">
+            <h2 class="panel-title" data-tip="history_tools">Top Tools Across Sessions</h2>
+            <span id="history-tools-badge" class="panel-badge mono">0 calls</span>
+          </div>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Tool</th>
+                  <th class="num">Calls</th>
+                  <th class="num">Err</th>
+                  <th class="num">Output</th>
+                  <th class="num" data-tip="carry_cost">Carry $</th>
+                </tr>
+              </thead>
+              <tbody id="history-tools-tbody"></tbody>
+            </table>
+          </div>
+        </section>
+
+        <section class="panel" aria-label="Cross-Session Skill and Slash Workflow Adoption">
+          <div class="panel-header">
+            <h2 class="panel-title" data-tip="history_skills">Skill &amp; Workflow Adoption</h2>
+            <span id="history-skills-badge" class="panel-badge mono">0 skills</span>
+          </div>
+          <div id="history-slash-list" class="pill-wrap mb-10"></div>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Skill</th>
+                  <th class="num">Reads</th>
+                  <th class="num">Est. Tok</th>
+                  <th class="num" data-tip="carry_cost">Carry $</th>
+                </tr>
+              </thead>
+              <tbody id="history-skills-tbody"></tbody>
             </table>
           </div>
         </section>

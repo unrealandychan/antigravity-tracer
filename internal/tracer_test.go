@@ -864,3 +864,35 @@ func TestAccuracyToolErrorsReconciliationAndDemoSubagentInspection(t *testing.T)
 		t.Fatalf("expected clickable demo subagent turn ledger, got isSub=%v turns=%d parent=%v", sub.IsSubagentSession, len(sub.Turns), sub.ParentConversationID)
 	}
 }
+
+func TestViewFileAbsolutePathSkillAndDuplicateDetection(t *testing.T) {
+	bigBody := strings.Repeat("skill guidance line with useful detail\n", 15)
+	raw := strings.Join([]string{
+		`{"step_index":0,"type":"USER_INPUT","content":"/compact then /swarm","created_at":"2026-12-16T10:00:00Z"}`,
+		`{"step_index":1,"type":"USER_INPUT","content":"/swarm again","created_at":"2026-12-16T10:00:01Z"}`,
+		fmt.Sprintf(`{"step_index":2,"type":"PLANNER_RESPONSE","model":"gemini-3-pro","input_tokens":12000,"cache_read_tokens":0,"output_tokens":300,"created_at":"2026-12-16T10:00:02Z","tool_calls":[{"name":"view_file","args":{"AbsolutePath":"/workspace/.gemini/config/skills/impeccable/SKILL.md","StartLine":"1","EndLine":"100"}},{"name":"view_file","args":{"AbsolutePath":"/workspace/.gemini/config/skills/impeccable/SKILL.md","StartLine":"1","EndLine":"100"}},{"name":"view_file","args":{"AbsolutePath":"/workspace/.gemini/config/skills/impeccable/references/layout.md"}}]}`,),
+		fmt.Sprintf(`{"step_index":3,"type":"GENERIC","status":"DONE","content":%q,"created_at":"2026-12-16T10:00:03Z"}`, bigBody),
+		fmt.Sprintf(`{"step_index":4,"type":"GENERIC","status":"DONE","content":%q,"created_at":"2026-12-16T10:00:04Z"}`, bigBody),
+		fmt.Sprintf(`{"step_index":5,"type":"GENERIC","status":"DONE","content":%q,"created_at":"2026-12-16T10:00:05Z"}`, bigBody),
+	}, "\n")
+
+	p := analyzer.AnalyzeTranscriptText(raw, analyzer.AnalyzeOptions{ConversationID: "view-file-test", DataDir: t.TempDir()})
+	if len(p.SkillInsights.Skills) != 1 {
+		t.Fatalf("expected 1 skill triggered via view_file AbsolutePath, got %+v", p.SkillInsights.Skills)
+	}
+	sk := p.SkillInsights.Skills[0]
+	if sk.SkillName != "impeccable" || sk.ReadCount != 3 || sk.EntryReads != 2 || sk.ReferenceReads != 1 {
+		t.Fatalf("unexpected skill stats: %+v", sk)
+	}
+	if p.WasteLedger.DuplicateReadCount != 1 {
+		t.Fatalf("expected 1 duplicate read for repeated view_file AbsolutePath, got %d", p.WasteLedger.DuplicateReadCount)
+	}
+	if len(p.SkillInsights.SlashWorkflows) != 2 || p.SkillInsights.SlashWorkflows[0].Name != "/swarm" || p.SkillInsights.SlashWorkflows[0].Count != 2 {
+		t.Fatalf("expected sorted slashWorkflows with /swarm first, got %+v", p.SkillInsights.SlashWorkflows)
+	}
+	for _, c := range p.ContextAttribution.TopConsumers {
+		if strings.HasPrefix(c.Label, "run_command:") {
+			t.Fatalf("view_file consumer should not be mislabeled as run_command: %+v", c)
+		}
+	}
+}

@@ -1146,7 +1146,11 @@ func AnalyzeTranscriptReader(r io.Reader, opts AnalyzeOptions) models.SessionPul
 					contextBucket = "shell_outputs"
 				}
 
-				if cleanPath := strArgs["Path"]; cleanPath != "" {
+				cleanPath := strArgs["Path"]
+				if cleanPath == "" {
+					cleanPath = strArgs["AbsolutePath"]
+				}
+				if cleanPath != "" {
 					targetLabel = filepath.Base(cleanPath)
 					if targetLabel == "" || targetLabel == "." || targetLabel == "/" {
 						targetLabel = cleanPath
@@ -1168,7 +1172,14 @@ func AnalyzeTranscriptReader(r io.Reader, opts AnalyzeOptions) models.SessionPul
 						if endL == "" {
 							endL = "EOF"
 						}
+						offset := strArgs["ByteOffset"]
+						if offset == "" {
+							offset = strArgs["ContentOffset"]
+						}
 						rangeKey := fmt.Sprintf("%s:%s-%s", normPath, startL, endL)
+						if offset != "" {
+							rangeKey = fmt.Sprintf("%s@%s", rangeKey, offset)
+						}
 						fr := fileReads[normPath]
 						if fr == nil {
 							fr = &fileReadInfo{ranges: make(map[string]bool)}
@@ -1213,7 +1224,11 @@ func AnalyzeTranscriptReader(r io.Reader, opts AnalyzeOptions) models.SessionPul
 					}
 				} else if ts := strArgs["toolSummary"]; ts != "" {
 					targetLabel = ts
-					consumerLabel = "run_command: " + targetLabel
+					lbl := call.Name
+					if lbl == "" {
+						lbl = "tool"
+					}
+					consumerLabel = lbl + ": " + targetLabel
 				} else if cmdL := strArgs["CommandLine"]; cmdL != "" {
 					if len(cmdL) > 60 {
 						targetLabel = cmdL[:60]
@@ -1690,6 +1705,12 @@ func AnalyzeTranscriptReader(r io.Reader, opts AnalyzeOptions) models.SessionPul
 	for _, wf := range slashOrder {
 		slashWorkflows = append(slashWorkflows, models.SlashWorkflowUsage{Name: wf, Count: slashCounts[wf]})
 	}
+	sort.Slice(slashWorkflows, func(i, j int) bool {
+		if slashWorkflows[i].Count != slashWorkflows[j].Count {
+			return slashWorkflows[i].Count > slashWorkflows[j].Count
+		}
+		return slashWorkflows[i].Name < slashWorkflows[j].Name
+	})
 	skillInsights := models.SkillInsights{
 		BaselineSystemTokens: baselineSystemTokens,
 		Skills:               skillsList,
@@ -2563,6 +2584,7 @@ func GetSessionPulse(opts PulseOptions) models.SessionPulse {
 							cur.EntryBytes = sk.EntryBytes
 						}
 						cur.EntryReads += sk.EntryReads
+						cur.ReferenceReads += sk.ReferenceReads
 						cur.RepeatReads += sk.RepeatReads
 						cur.IsBloated = cur.IsBloated || sk.IsBloated
 					} else {
@@ -2571,6 +2593,14 @@ func GetSessionPulse(opts PulseOptions) models.SessionPulse {
 					}
 				}
 			}
+		}
+		if len(pulse.SkillInsights.Skills) > 1 {
+			sort.Slice(pulse.SkillInsights.Skills, func(i, j int) bool {
+				if pulse.SkillInsights.Skills[i].BytesRead != pulse.SkillInsights.Skills[j].BytesRead {
+					return pulse.SkillInsights.Skills[i].BytesRead > pulse.SkillInsights.Skills[j].BytesRead
+				}
+				return pulse.SkillInsights.Skills[i].SkillName < pulse.SkillInsights.Skills[j].SkillName
+			})
 		}
 
 		subCost = pricing.RoundUSD(subCost)

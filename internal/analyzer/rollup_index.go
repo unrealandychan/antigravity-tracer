@@ -24,7 +24,7 @@ import (
 	"github.com/unrealandychan/antigravity-tracer/internal/pricing"
 )
 
-const rollupIndexVersion = 8
+const rollupIndexVersion = 9
 
 var (
 	gitCheckoutBranchRe = regexp.MustCompile(`(?m)\bgit\s+(?:checkout\s+-[bB]|switch\s+-[cC])\s+['"]?([A-Za-z0-9._/@-]+)['"]?`)
@@ -685,7 +685,11 @@ func applyLineToRecord(rec *SessionSummaryRecord, line []byte, loc *time.Locatio
 				MCPServer:   mcpSrv,
 				IsSpawnTool: call.Name == "invoke_subagent" || (call.Name == "swarm" && strings.EqualFold(strArgs["action"], "add")),
 			}
-			if cleanPath := strArgs["Path"]; cleanPath != "" {
+			cleanPath := strArgs["Path"]
+			if cleanPath == "" {
+				cleanPath = strArgs["AbsolutePath"]
+			}
+			if cleanPath != "" {
 				normPath := filepath.Clean(cleanPath)
 				if call.Name == "edit_file" || call.Name == "write_file" {
 					prefix := normPath + ":"
@@ -704,12 +708,15 @@ func applyLineToRecord(rec *SessionSummaryRecord, line []byte, loc *time.Locatio
 					if endL == "" {
 						endL = "EOF"
 					}
-					rk := fmt.Sprintf("%s:%s-%s", normPath, startL, endL)
-					pt.RangeKey = rk
-					if rec.Tail.SeenReadRanges[rk] {
-						pt.IsDupRead = true
+					offset := strArgs["ByteOffset"]
+					if offset == "" {
+						offset = strArgs["ContentOffset"]
 					}
-					rec.Tail.SeenReadRanges[rk] = true
+					rk := fmt.Sprintf("%s:%s-%s", normPath, startL, endL)
+					if offset != "" {
+						rk = fmt.Sprintf("%s@%s", rk, offset)
+					}
+					pt.RangeKey = rk
 					if skRef := insights.ParseSkillReadPath(cleanPath); skRef != nil {
 						pt.SkillName = skRef.SkillName
 						pt.SkillScope = skRef.Scope
@@ -761,10 +768,16 @@ func applyLineToRecord(rec *SessionSummaryRecord, line []byte, loc *time.Locatio
 					rec.Tail.ActiveTruncTokens += int64(math.Round(float64(outBytes-16384) / 4.0))
 				}
 			}
-			if pt.IsDupRead && !isErr && outBytes >= 256 {
-				rec.DuplicateReads++
-				rec.DuplicateReadTokens += estTok
-				rec.Tail.ActiveDupTokens += estTok
+			if pt.RangeKey != "" && !isErr && outBytes >= 256 {
+				if rec.Tail.SeenReadRanges == nil {
+					rec.Tail.SeenReadRanges = make(map[string]bool)
+				}
+				if pt.IsDupRead || rec.Tail.SeenReadRanges[pt.RangeKey] {
+					rec.DuplicateReads++
+					rec.DuplicateReadTokens += estTok
+					rec.Tail.ActiveDupTokens += estTok
+				}
+				rec.Tail.SeenReadRanges[pt.RangeKey] = true
 			}
 			if pt.SkillName != "" {
 				skIdx := -1
@@ -2074,6 +2087,12 @@ func BuildOverallFinops(opts AccountOptions) models.AccountFinops {
 	for _, name := range slashOrder {
 		slashOut = append(slashOut, models.SlashWorkflowUsage{Name: name, Count: aggSlash[name]})
 	}
+	sort.Slice(slashOut, func(i, j int) bool {
+		if slashOut[i].Count != slashOut[j].Count {
+			return slashOut[i].Count > slashOut[j].Count
+		}
+		return slashOut[i].Name < slashOut[j].Name
+	})
 
 	avgBaseline := int64(9200)
 	if len(scopeRoots) > 0 && scopeBaselineSum > 0 {

@@ -207,6 +207,41 @@
       what: 'Summary of Antigravity Tracer’s zero-egress architecture, measured-vs-estimated discipline, and export redaction.',
       why: 'Why it matters: Gives security teams and clients clear assurance before adopting the tool locally.',
     },
+    skill_triggers: {
+      title: 'Skill Triggers & Slash Workflows',
+      what: 'Tracks which SKILL.md instruction bundles and slash workflows (/swarm, /compact, etc.) were loaded during this session.',
+      why: 'Why it matters: Bloated skills (>12 KB entry) and repeated skill reads add forward context carry cost on every remaining turn.',
+    },
+    top_context_consumers: {
+      title: 'Top Context Consumers',
+      what: 'Largest individual file reads, shell commands, and subagent payloads injected into the conversation context.',
+      why: 'Why it matters: Pinpoints the exact files or commands driving prompt growth and forward carry spend.',
+    },
+    cold_miss_breakdown: {
+      title: 'Prefix Cache Cold-Miss Breakdown',
+      what: 'Groups prompt cache misses by root cause (prefix mutation, TTL expiry, model switch) and highlights the costliest parent turns.',
+      why: 'Why it matters: Eliminating avoidable prefix mutations and mid-session model switches keeps prompt caching above 85%.',
+    },
+    duplicate_reads: {
+      title: 'Duplicate File-Range Reads',
+      what: 'Detects identical file line-range re-reads (exact repeats) versus normal multi-range sliced reads across turns.',
+      why: 'Why it matters: Re-reading identical file ranges wastes input tokens and carries forward without adding new information.',
+    },
+    tool_kpis: {
+      title: 'Tool Use & Latency KPIs',
+      what: 'Session-tree tool volume, error rate, MCP server usage, and truncated output count.',
+      why: 'Why it matters: High error or truncation rates signal noisy commands and retry loops burning tokens.',
+    },
+    history_tools: {
+      title: 'Cross-Session Tool Use',
+      what: 'Most-used tools ranked across all indexed sessions in the selected window with error counts, output bytes, and carry USD.',
+      why: 'Why it matters: Highlights workstation-wide tool habits that drive recurring token overhead.',
+    },
+    history_skills: {
+      title: 'Cross-Session Skill & Workflow Adoption',
+      what: 'Aggregated skill reads and slash workflow counts across indexed sessions in the selected window.',
+      why: 'Why it matters: Shows which skills deliver repeated value and which bloated skills warrant trimming.',
+    },
   };
 
   const tipEl = document.getElementById('metric-tooltip');
@@ -229,6 +264,8 @@
     tipsEnabled: true,
     showAllWaste: false,
     showAllTools: false,
+    showAllSkills: false,
+    showAllConsumers: false,
     rootPulse: null,
     overall: null,
     pricing: null,
@@ -306,6 +343,50 @@
   function fmtPct(v) {
     if (v == null || Number.isNaN(Number(v))) return '—';
     return Number(v).toFixed(1) + '%';
+  }
+
+  function fmtDurationMs(ms) {
+    if (ms == null || Number.isNaN(Number(ms))) return '—';
+    const n = Number(ms);
+    if (n <= 0) return '—';
+    if (n >= 60000) return (n / 60000).toFixed(1) + 'm';
+    if (n >= 1000) return (n / 1000).toFixed(1) + 's';
+    return Math.round(n) + 'ms';
+  }
+
+  function formatCauseLabel(cause) {
+    if (cause === 'prefix_mutation') return 'Prefix Mutation';
+    if (cause === 'ttl_expiry') return 'TTL Expiry';
+    if (cause === 'model_switch') return 'Model Switch';
+    if (cause === 'compaction') return 'Compaction';
+    return String(cause || 'unknown').replace(/_/g, ' ');
+  }
+
+  function formatKindLabel(kind) {
+    if (kind === 'file_reads') return 'File';
+    if (kind === 'shell_outputs') return 'Shell';
+    if (kind === 'subagent_mcp') return 'Sub/MCP';
+    if (kind === 'system_schemas') return 'System';
+    if (kind === 'model_thinking_output') return 'Output';
+    if (kind === 'user_prompts') return 'Prompt';
+    return kind ? String(kind).replace(/_/g, ' ') : 'Tool';
+  }
+
+  function formatCategoryBadge(cat) {
+    const c = String(cat || 'other').toLowerCase();
+    const extraCls = c === 'mcp' ? ' is-mcp' : c === 'shell' ? ' is-shell' : '';
+    return '<span class="cat-pill' + extraCls + '">' + esc(c) + '</span>';
+  }
+
+  function renderSlashPillsHTML(workflows) {
+    return (workflows || []).map(function (wf) {
+      return (
+        '<span class="workflow-pill">' +
+        '<span>' + esc(wf.name) + '</span>' +
+        '<span class="workflow-pill-count">' + fmtInt(wf.count) + '</span>' +
+        '</span>'
+      );
+    }).join('');
   }
 
   function fmtRelTime(isoOrMs) {
@@ -779,8 +860,9 @@
     renderAgentGate();
     renderInspectedSection();
     renderModelBreakdown(p);
-    renderContextAndWaste(p);
-    renderToolsTable(p);
+    renderSkillInsights(p);
+    renderContextManagement(p);
+    renderTools(p);
   }
 
   function renderEmptySignalBand() {
@@ -1207,8 +1289,106 @@
     }).join('');
   }
 
-  // ==================== CONTEXT BREAKDOWN & WASTE ====================
-  function renderContextAndWaste(p) {
+  // ==================== SKILL TRIGGERS & SLASH WORKFLOWS ====================
+  function renderSkillInsights(p) {
+    const badge = document.getElementById('skills-count-badge');
+    const baselineEl = document.getElementById('skills-baseline-note');
+    const slashWrap = document.getElementById('slash-workflows-wrap');
+    const slashList = document.getElementById('slash-workflows-list');
+    const emptyEl = document.getElementById('skills-empty-state');
+    const tableWrap = document.getElementById('skills-table-wrap');
+    const tbody = document.getElementById('skills-tbody');
+    const expandBtn = document.getElementById('skills-expand-btn');
+    if (!tbody || !badge) return;
+
+    const si = p.skillInsights || {};
+    const skills = Array.isArray(si.skills) ? si.skills : [];
+    const workflows = Array.isArray(si.slashWorkflows) ? si.slashWorkflows : [];
+    const baselineTok = Number(si.baselineSystemTokens) || 0;
+
+    if (baselineEl) {
+      if (baselineTok > 0) {
+        baselineEl.textContent = 'Baseline ~' + fmtTokens(baselineTok);
+        baselineEl.hidden = false;
+      } else {
+        baselineEl.hidden = true;
+      }
+    }
+
+    if (skills.length === 0 && workflows.length === 0) {
+      badge.textContent = '0 triggered';
+      badge.className = 'panel-badge mono';
+      if (slashWrap) slashWrap.hidden = true;
+      if (emptyEl) emptyEl.hidden = false;
+      if (tableWrap) tableWrap.hidden = true;
+      if (expandBtn) expandBtn.hidden = true;
+      tbody.innerHTML = '';
+      return;
+    }
+
+    const bloatedCount = skills.filter(function (sk) { return Boolean(sk.isBloated); }).length;
+    const badgeParts = [];
+    if (skills.length > 0) badgeParts.push(skills.length + ' skill' + (skills.length === 1 ? '' : 's'));
+    if (workflows.length > 0) badgeParts.push(workflows.length + ' slash');
+    badge.textContent = badgeParts.join(' · ');
+    badge.className = 'panel-badge mono' + (bloatedCount > 0 ? ' is-warn' : '');
+
+    if (slashWrap && slashList) {
+      if (workflows.length > 0) {
+        slashWrap.hidden = false;
+        slashList.innerHTML = renderSlashPillsHTML(workflows);
+      } else {
+        slashWrap.hidden = true;
+        slashList.innerHTML = '';
+      }
+    }
+
+    if (emptyEl) emptyEl.hidden = true;
+    if (tableWrap) tableWrap.hidden = skills.length === 0;
+
+    if (skills.length === 0) {
+      tbody.innerHTML = '';
+      if (expandBtn) expandBtn.hidden = true;
+      return;
+    }
+
+    const visible = state.showAllSkills ? skills : skills.slice(0, 6);
+    tbody.innerHTML = visible.map(function (sk) {
+      const entryReads = Number(sk.entryReads) || 0;
+      const refReads = Number(sk.referenceReads) || 0;
+      const detailParts = [];
+      if (entryReads > 0) detailParts.push(entryReads + ' entry');
+      if (refReads > 0) detailParts.push(refReads + ' ref');
+      const readsSub = detailParts.length > 0
+        ? '<span class="cell-sub mono">' + detailParts.join(' · ') + '</span>'
+        : '';
+      const bloatBadge = sk.isBloated ? '<span class="flag-pill is-warn">Bloated</span>' : '';
+      const scopeBadge = sk.scope ? '<span class="scope-tag mono">' + esc(sk.scope) + '</span>' : '';
+      return (
+        '<tr>' +
+        '<td><div class="cell-stack">' +
+          '<div class="cell-title-row"><strong class="mono">' + esc(sk.skillName || 'skill') + '</strong>' + bloatBadge + '</div>' +
+          (scopeBadge ? '<div>' + scopeBadge + '</div>' : '') +
+        '</div></td>' +
+        '<td class="num mono"><div class="cell-stack" style="align-items:flex-end"><span>' + fmtInt(sk.readCount) + '</span>' + readsSub + '</div></td>' +
+        '<td class="num mono">~' + fmtTokens(sk.estimatedTokens) + '</td>' +
+        '<td class="num mono">' + fmtUSD(sk.carryCostUsd || 0) + '</td>' +
+        '</tr>'
+      );
+    }).join('');
+
+    if (expandBtn) {
+      if (skills.length > 6) {
+        expandBtn.hidden = false;
+        expandBtn.textContent = state.showAllSkills ? 'Show fewer skills' : 'Show all ' + skills.length + ' skills';
+      } else {
+        expandBtn.hidden = true;
+      }
+    }
+  }
+
+  // ==================== CONTEXT MANAGEMENT & WASTE DEEP DIVE ====================
+  function renderContextManagement(p) {
     const strip = document.getElementById('context-bar-strip');
     const list = document.getElementById('context-categories-list');
     const wasteBadge = document.getElementById('waste-total-badge');
@@ -1234,7 +1414,147 @@
           );
         }).join('');
 
+    // Top Context Consumers
+    const consumers = (p.contextAttribution && Array.isArray(p.contextAttribution.topConsumers)) ? p.contextAttribution.topConsumers : [];
+    const consCountEl = document.getElementById('top-consumers-count');
+    const consTbody = document.getElementById('top-consumers-tbody');
+    const consBtn = document.getElementById('top-consumers-expand-btn');
+    if (consCountEl) consCountEl.textContent = consumers.length + ' item' + (consumers.length === 1 ? '' : 's');
+    if (consTbody) {
+      if (consumers.length === 0) {
+        consTbody.innerHTML = '<tr><td colspan="4" class="muted-sm">No context consumers recorded yet.</td></tr>';
+        if (consBtn) consBtn.hidden = true;
+      } else {
+        const visibleCons = state.showAllConsumers ? consumers : consumers.slice(0, 5);
+        consTbody.innerHTML = visibleCons.map(function (c) {
+          return (
+            '<tr>' +
+            '<td><div class="cell-stack">' +
+              '<span class="cell-truncate mono" title="' + esc(c.label) + '">' + esc(c.label) + '</span>' +
+              '<div><span class="scope-tag">' + esc(formatKindLabel(c.kind)) + '</span></div>' +
+            '</div></td>' +
+            '<td class="num mono">' + fmtInt(c.calls) + '</td>' +
+            '<td class="num mono">~' + fmtTokens(c.injectedTokens) + '</td>' +
+            '<td class="num mono">' + fmtUSD(c.carryCostUsd || 0) + '</td>' +
+            '</tr>'
+          );
+        }).join('');
+        if (consBtn) {
+          if (consumers.length > 5) {
+            consBtn.hidden = false;
+            consBtn.textContent = state.showAllConsumers ? 'Show fewer consumers' : 'Show all ' + consumers.length + ' consumers';
+          } else {
+            consBtn.hidden = true;
+          }
+        }
+      }
+    }
+
+    // Prefix Cache Cold-Miss Breakdown
     const wl = p.wasteLedger || {};
+    const ci = p.cacheInsights || {};
+    const coldCount = Number(ci.coldMissCount != null ? ci.coldMissCount : wl.coldMissCount) || 0;
+    const coldExtraUsd = Number(wl.coldMissExtraCostUsd) || 0;
+    const coldBadge = document.getElementById('cold-miss-summary-badge');
+    const causesEl = document.getElementById('cold-miss-causes-list');
+    const eventsDetails = document.getElementById('cold-miss-events-details');
+    const eventsCountEl = document.getElementById('cold-miss-events-count');
+    const eventsTbody = document.getElementById('cold-miss-events-tbody');
+
+    if (coldBadge) {
+      coldBadge.textContent = coldCount + ' miss' + (coldCount === 1 ? '' : 'es') + (coldExtraUsd > 0 ? ' · +' + fmtUSD(coldExtraUsd) : '');
+    }
+    if (causesEl) {
+      const byCause = ci.coldMissByCause || {};
+      const entries = Object.keys(byCause)
+        .map(function (k) { return { cause: k, count: Number(byCause[k]) || 0 }; })
+        .filter(function (x) { return x.count > 0; })
+        .sort(function (a, b) { return b.count - a.count; });
+      if (entries.length === 0) {
+        causesEl.innerHTML = '<span class="cause-pill is-ok">0 cold misses — prefix cache warm</span>';
+      } else {
+        causesEl.innerHTML = entries.map(function (x) {
+          const sevCls = x.cause === 'model_switch' || x.count >= 5 ? 'is-crit' : 'is-warn';
+          return '<span class="cause-pill ' + sevCls + '"><span>' + esc(formatCauseLabel(x.cause)) + '</span><strong class="mono">' + fmtInt(x.count) + '</strong></span>';
+        }).join('');
+      }
+    }
+
+    const coldEvents = Array.isArray(wl.coldMissEvents) ? wl.coldMissEvents.slice() : [];
+    coldEvents.sort(function (a, b) { return (Number(b.extraCostUsd) || 0) - (Number(a.extraCostUsd) || 0); });
+    if (eventsDetails && eventsTbody) {
+      if (coldEvents.length === 0) {
+        eventsDetails.hidden = true;
+        eventsTbody.innerHTML = '';
+      } else {
+        eventsDetails.hidden = false;
+        if (eventsCountEl) eventsCountEl.textContent = coldEvents.length + ' parent turn' + (coldEvents.length === 1 ? '' : 's');
+        eventsTbody.innerHTML = coldEvents.slice(0, 8).map(function (ev) {
+          return (
+            '<tr>' +
+            '<td class="mono">T' + fmtInt(ev.generationIndex) + '</td>' +
+            '<td><span class="scope-tag">' + esc(formatCauseLabel(ev.cause)) + '</span></td>' +
+            '<td class="num mono">' + fmtTokens(ev.promptTokens) + ' <span class="cell-sub">(' + fmtPct(ev.cacheHitRate) + ')</span></td>' +
+            '<td class="num mono">+' + fmtUSD(ev.extraCostUsd) + '</td>' +
+            '</tr>'
+          );
+        }).join('');
+      }
+    }
+
+    // Duplicate File-Range Reads (distinguish exact repeats vs sliced multi-range reads)
+    const dupReads = Array.isArray(p.duplicateReads) ? p.duplicateReads : [];
+    const exactDups = dupReads.filter(function (d) { return (Number(d.exactRepeats) || 0) > 0; });
+    const multiRange = dupReads.filter(function (d) { return (Number(d.exactRepeats) || 0) === 0 && (Number(d.readCount) || 0) >= 2; });
+    const dupBadge = document.getElementById('dup-reads-badge');
+    const dupList = document.getElementById('dup-reads-list');
+    const dupCount = Number(wl.duplicateReadCount) || 0;
+    const dupTokens = Number(wl.duplicateReadTokens) || 0;
+    const dupCost = Number(wl.duplicateReadCostUsd) || 0;
+
+    if (dupBadge) {
+      if (dupCount > 0) {
+        dupBadge.textContent = dupCount + ' exact · ~' + fmtTokens(dupTokens) + ' tok · ' + fmtUSD(dupCost);
+      } else if (multiRange.length > 0) {
+        dupBadge.textContent = '0 exact · ' + multiRange.length + ' multi-range';
+      } else {
+        dupBadge.textContent = '0 repeats';
+      }
+    }
+    if (dupList) {
+      if (exactDups.length > 0) {
+        const sortedExact = exactDups.slice().sort(function (a, b) { return (Number(b.wastedTokens) || 0) - (Number(a.wastedTokens) || 0); });
+        dupList.innerHTML = sortedExact.slice(0, 6).map(function (d) {
+          const name = d.shortName || shortPath(d.path);
+          return (
+            '<div class="dup-row">' +
+            '<span class="dup-row-main mono" title="' + esc(name) + '">' + esc(name) + '</span>' +
+            '<span class="dup-row-meta mono">' +
+              '<span class="flag-pill is-warn">' + fmtInt(d.exactRepeats) + '× repeat</span>' +
+              '<span>~' + fmtTokens(d.wastedTokens || 0) + ' tok</span>' +
+            '</span>' +
+            '</div>'
+          );
+        }).join('');
+      } else if (multiRange.length > 0) {
+        const topMulti = multiRange.slice().sort(function (a, b) { return (Number(b.readCount) || 0) - (Number(a.readCount) || 0); }).slice(0, 4);
+        dupList.innerHTML =
+          '<div class="muted-sm">0 exact duplicate range reads. Top multi-range sliced files:</div>' +
+          topMulti.map(function (d) {
+            const name = d.shortName || shortPath(d.path);
+            return (
+              '<div class="dup-row">' +
+              '<span class="dup-row-main mono" title="' + esc(name) + '">' + esc(name) + '</span>' +
+              '<span class="dup-row-meta mono"><span>' + fmtInt(d.readCount) + ' ranges</span></span>' +
+              '</div>'
+            );
+          }).join('');
+      } else {
+        dupList.innerHTML = '<div class="muted-sm">No duplicate file-range reads detected.</div>';
+      }
+    }
+
+    // Waste Signals
     const totalWaste = Number(wl.totalWasteUsd) || 0;
     wasteBadge.textContent = 'Waste ' + fmtUSD(totalWaste);
     wasteBadge.className = 'panel-badge mono ' + (totalWaste >= 0.25 ? 'is-crit' : totalWaste > 0 ? 'is-warn' : 'is-ok');
@@ -1247,19 +1567,19 @@
         cost: fmtUSD(wl.coldMissExtraCostUsd),
       });
     }
-    if ((wl.duplicateReadCount || 0) > 0) {
+    if (dupCount > 0) {
       items.push({
         sev: 'is-warn',
-        text: wl.duplicateReadCount + ' duplicate file-range read' + (wl.duplicateReadCount === 1 ? '' : 's') + ' (~' + fmtTokens(wl.duplicateReadTokens) + ' tok)',
-        cost: fmtUSD(wl.duplicateReadCostUsd),
+        text: dupCount + ' duplicate file-range read' + (dupCount === 1 ? '' : 's') + ' (~' + fmtTokens(dupTokens) + ' tok)',
+        cost: fmtUSD(dupCost),
       });
     }
-    const surchargeTurns = (p.cacheInsights && p.cacheInsights.surchargeLongContextGenerations) || 0;
+    const surchargeTurns = (ci.surchargeLongContextGenerations) || 0;
     if (surchargeTurns > 0) {
       items.push({
         sev: 'is-crit',
         text: surchargeTurns + ' turn' + (surchargeTurns === 1 ? '' : 's') + ' exceeded 200K cliff surcharge',
-        cost: '+' + fmtUSD(p.cacheInsights.surchargeExtraCostUsd),
+        cost: '+' + fmtUSD(ci.surchargeExtraCostUsd || 0),
       });
     }
     (p.diagnostics || []).forEach(function (d) {
@@ -1292,39 +1612,144 @@
     }
   }
 
-  // ==================== TOOLS BREAKDOWN ====================
-  function renderToolsTable(p) {
+  // ==================== ENHANCED TOOLS, LATENCY & RELIABILITY ====================
+  function renderTools(p) {
     const tbody = document.getElementById('tools-tbody');
     const badge = document.getElementById('tools-count-badge');
+    const scopeTag = document.getElementById('tools-scope-tag');
     const btn = document.getElementById('tools-expand-btn');
     if (!tbody) return;
 
-    const list = p.toolBreakdown || [];
-    const totalCalls = (p.summary && p.summary.toolCallCount) || list.reduce(function (a, b) { return a + (b.calls || 0); }, 0);
-    badge.textContent = fmtInt(totalCalls) + ' calls';
+    const s = p.summary || {};
+    const ps = p.parentSummary || s;
+    const ti = p.toolInsights || {};
+    const list = Array.isArray(p.toolBreakdown) ? p.toolBreakdown : [];
+    const parentCalls = Number(ps.toolCallCount) || list.reduce(function (a, b) { return a + (b.calls || 0); }, 0);
+    const treeCalls = Number(s.toolCallCount) || parentCalls;
+    const subCount = Number(s.subagentCount) || 0;
+    const totalErrs = Number(s.toolErrorCount) || 0;
+    const errRate = ti.errorRatePct != null ? Number(ti.errorRatePct) : (treeCalls > 0 ? (totalErrs / treeCalls) * 100 : 0);
+    const mcpCalls = Number(ti.mcpCallCount) || 0;
+    const truncCalls = Number(ti.truncatedCount) || 0;
+    const truncExcess = Number(ti.truncatedExcessCarryUsd) || 0;
+
+    if (badge) badge.textContent = fmtInt(treeCalls) + ' calls';
+    if (scopeTag) {
+      scopeTag.textContent = subCount > 0 ? 'Tree KPIs · Parent Table' : 'Session Breakdown';
+    }
+
+    const kpiTotal = document.getElementById('tools-kpi-total');
+    const kpiTotalSub = document.getElementById('tools-kpi-total-sub');
+    const kpiErrRate = document.getElementById('tools-kpi-err-rate');
+    const kpiErrSub = document.getElementById('tools-kpi-err-sub');
+    const kpiMcp = document.getElementById('tools-kpi-mcp');
+    const kpiMcpSub = document.getElementById('tools-kpi-mcp-sub');
+    const kpiTrunc = document.getElementById('tools-kpi-trunc');
+    const kpiTruncSub = document.getElementById('tools-kpi-trunc-sub');
+
+    if (kpiTotal) kpiTotal.textContent = fmtInt(treeCalls);
+    if (kpiTotalSub) {
+      kpiTotalSub.textContent = subCount > 0
+        ? fmtInt(parentCalls) + ' parent · ' + fmtInt(Math.max(0, treeCalls - parentCalls)) + ' sub'
+        : fmtInt(list.length) + ' distinct tools';
+    }
+    if (kpiErrRate) {
+      kpiErrRate.textContent = fmtPct(errRate);
+      kpiErrRate.className = 'mini-kpi-val mono' + (errRate >= 10 ? ' is-crit' : errRate >= 3 ? ' is-warn' : '');
+    }
+    if (kpiErrSub) kpiErrSub.textContent = fmtInt(totalErrs) + ' error' + (totalErrs === 1 ? '' : 's');
+    if (kpiMcp) kpiMcp.textContent = fmtInt(mcpCalls);
+    if (kpiMcpSub) kpiMcpSub.textContent = mcpCalls > 0 ? 'External MCP tools' : 'Built-in tools only';
+    if (kpiTrunc) {
+      kpiTrunc.textContent = fmtInt(truncCalls);
+      kpiTrunc.className = 'mini-kpi-val mono' + (truncCalls > 0 ? ' is-warn' : '');
+    }
+    if (kpiTruncSub) {
+      kpiTruncSub.textContent = truncExcess > 0 ? '+' + fmtUSD(truncExcess) + ' excess carry' : 'No capped outputs';
+    }
 
     if (list.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="5" class="muted-sm">No tool calls recorded yet.</td></tr>';
-      btn.hidden = true;
-      return;
-    }
-    const visible = state.showAllTools ? list : list.slice(0, 6);
-    tbody.innerHTML = visible.map(function (t) {
-      return (
-        '<tr>' +
-        '<td class="mono">' + esc(t.name) + '</td>' +
-        '<td class="num mono">' + fmtInt(t.calls) + '</td>' +
-        '<td class="num mono' + (t.errors > 0 ? ' cell-err' : '') + '">' + fmtInt(t.errors) + '</td>' +
-        '<td class="num mono">' + fmtBytes(t.totalOutputBytes) + '</td>' +
-        '<td class="num mono">' + fmtUSD(t.carryCostUsd) + '</td>' +
-        '</tr>'
-      );
-    }).join('');
-    if (list.length > 6) {
-      btn.hidden = false;
-      btn.textContent = state.showAllTools ? 'Show fewer tools' : 'Show all ' + list.length + ' tools';
+      tbody.innerHTML = '<tr><td colspan="7" class="muted-sm">No tool calls recorded yet.</td></tr>';
+      if (btn) btn.hidden = true;
     } else {
-      btn.hidden = true;
+      const visible = state.showAllTools ? list : list.slice(0, 8);
+      tbody.innerHTML = visible.map(function (t) {
+        const p95 = fmtDurationMs(t.p95DurationMs);
+        const maxD = fmtDurationMs(t.maxDurationMs);
+        const latStr = (p95 === '—' && maxD === '—') ? '—' : p95 + ' / ' + maxD;
+        const mcpSub = t.mcpServer ? '<span class="cell-sub mono">mcp:' + esc(t.mcpServer) + '</span>' : '';
+        const truncTag = (t.truncatedCalls || 0) > 0 ? ' <span class="flag-pill is-warn">' + fmtInt(t.truncatedCalls) + ' trunc</span>' : '';
+        return (
+          '<tr>' +
+          '<td><div class="cell-stack"><span class="mono"><strong>' + esc(t.name) + '</strong></span>' + mcpSub + '</div></td>' +
+          '<td>' + formatCategoryBadge(t.category) + '</td>' +
+          '<td class="num mono">' + fmtInt(t.calls) + truncTag + '</td>' +
+          '<td class="num mono' + (t.errors > 0 ? ' cell-err' : '') + '">' + fmtInt(t.errors) + '</td>' +
+          '<td class="num mono">' + latStr + '</td>' +
+          '<td class="num mono">' + fmtBytes(t.totalOutputBytes) + '</td>' +
+          '<td class="num mono">' + fmtUSD(t.carryCostUsd) + '</td>' +
+          '</tr>'
+        );
+      }).join('');
+      if (btn) {
+        if (list.length > 8) {
+          btn.hidden = false;
+          btn.textContent = state.showAllTools ? 'Show fewer tools' : 'Show all ' + list.length + ' tools';
+        } else {
+          btn.hidden = true;
+        }
+      }
+    }
+
+    // Slowest & Largest Tool Calls highlight
+    const slowest = Array.isArray(p.slowestTools) ? p.slowestTools : [];
+    const largest = Array.isArray(p.largestTools) ? p.largestTools : [];
+    const hlDetails = document.getElementById('tools-highlights-details');
+    const hlBadge = document.getElementById('tools-highlights-badge');
+    const slowBody = document.getElementById('slowest-tools-tbody');
+    const largeBody = document.getElementById('largest-tools-tbody');
+
+    if (hlBadge) {
+      hlBadge.textContent = slowest.length + ' slowest · ' + largest.length + ' largest';
+    }
+    if (hlDetails) {
+      hlDetails.hidden = slowest.length === 0 && largest.length === 0;
+    }
+    if (slowBody) {
+      if (slowest.length === 0) {
+        slowBody.innerHTML = '<tr><td colspan="4" class="muted-sm">No timed tool calls yet.</td></tr>';
+      } else {
+        slowBody.innerHTML = slowest.slice(0, 6).map(function (tc) {
+          const errTag = tc.status === 'ERROR' ? ' <span class="flag-pill is-crit">ERR</span>' : '';
+          const tgt = tc.target ? '<span class="cell-sub mono cell-truncate" title="' + esc(tc.target) + '">' + esc(tc.target) + '</span>' : '';
+          return (
+            '<tr>' +
+            '<td class="mono">T' + fmtInt(tc.generationIndex) + '</td>' +
+            '<td><div class="cell-stack"><span class="mono"><strong>' + esc(tc.name) + '</strong>' + errTag + '</span>' + tgt + '</div></td>' +
+            '<td class="num mono"><strong>' + fmtDurationMs(tc.durationMs) + '</strong></td>' +
+            '<td class="num mono">' + fmtBytes(tc.outputBytes) + '</td>' +
+            '</tr>'
+          );
+        }).join('');
+      }
+    }
+    if (largeBody) {
+      if (largest.length === 0) {
+        largeBody.innerHTML = '<tr><td colspan="4" class="muted-sm">No large tool outputs yet.</td></tr>';
+      } else {
+        largeBody.innerHTML = largest.slice(0, 6).map(function (tc) {
+          const truncTag = tc.truncated ? ' <span class="flag-pill is-warn">Trunc</span>' : '';
+          const tgt = tc.target ? '<span class="cell-sub mono cell-truncate" title="' + esc(tc.target) + '">' + esc(tc.target) + '</span>' : '';
+          return (
+            '<tr>' +
+            '<td class="mono">T' + fmtInt(tc.generationIndex) + '</td>' +
+            '<td><div class="cell-stack"><span class="mono"><strong>' + esc(tc.name) + '</strong>' + truncTag + '</span>' + tgt + '</div></td>' +
+            '<td class="num mono"><strong>' + fmtBytes(tc.outputBytes) + '</strong></td>' +
+            '<td class="num mono">' + (tc.carryCostUsd > 0 ? fmtUSD(tc.carryCostUsd) : '—') + '</td>' +
+            '</tr>'
+          );
+        }).join('');
+      }
     }
   }
 
@@ -1346,6 +1771,8 @@
     renderHistorySessionsTable(o.allSessions || o.topSessions || []);
     renderHistoryWorkspaces(o.workspaces || []);
     renderHistoryTiers(o.modelTiers || []);
+    renderHistoryTools(o.toolBreakdown || [], aw);
+    renderHistorySkills(o.skillInsights || {});
   }
 
   function renderHistoryChart(points) {
@@ -1521,6 +1948,73 @@
         '<td class="num mono">' + fmtInt(t.generations) + '</td>' +
         '<td class="num mono">' + fmtPct(t.sharePct) + '</td>' +
         '<td class="num mono"><strong>' + fmtUSD(t.actualCostUsd) + '</strong></td>' +
+        '</tr>'
+      );
+    }).join('');
+  }
+
+  function renderHistoryTools(list, activeWindow) {
+    const tbody = document.getElementById('history-tools-tbody');
+    const badge = document.getElementById('history-tools-badge');
+    if (!tbody) return;
+    const tools = Array.isArray(list) ? list : [];
+    const totalCalls = (activeWindow && activeWindow.toolCallCount) || tools.reduce(function (a, b) { return a + (Number(b.calls) || 0); }, 0);
+    const totalErrs = (activeWindow && activeWindow.toolErrorCount) || tools.reduce(function (a, b) { return a + (Number(b.errors) || 0); }, 0);
+    if (badge) {
+      badge.textContent = fmtInt(totalCalls) + ' calls' + (totalErrs > 0 ? ' · ' + fmtInt(totalErrs) + ' err' : '');
+    }
+    if (tools.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="5" class="muted-sm">No cross-session tool telemetry in this window.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = tools.slice(0, 10).map(function (t) {
+      return (
+        '<tr>' +
+        '<td><div class="cell-title-row"><strong class="mono">' + esc(t.name) + '</strong>' + formatCategoryBadge(t.category) + '</div></td>' +
+        '<td class="num mono">' + fmtInt(t.calls) + '</td>' +
+        '<td class="num mono' + (t.errors > 0 ? ' cell-err' : '') + '">' + fmtInt(t.errors) + '</td>' +
+        '<td class="num mono">' + fmtBytes(t.totalOutputBytes) + '</td>' +
+        '<td class="num mono"><strong>' + fmtUSD(t.carryCostUsd) + '</strong></td>' +
+        '</tr>'
+      );
+    }).join('');
+  }
+
+  function renderHistorySkills(si) {
+    const badge = document.getElementById('history-skills-badge');
+    const slashEl = document.getElementById('history-slash-list');
+    const tbody = document.getElementById('history-skills-tbody');
+    if (!tbody) return;
+    const skills = Array.isArray(si && si.skills) ? si.skills : [];
+    const workflows = Array.isArray(si && si.slashWorkflows) ? si.slashWorkflows : [];
+    if (badge) {
+      badge.textContent = skills.length + ' skill' + (skills.length === 1 ? '' : 's') + ' · ' + workflows.length + ' slash';
+    }
+    if (slashEl) {
+      if (workflows.length > 0) {
+        slashEl.hidden = false;
+        slashEl.innerHTML = renderSlashPillsHTML(workflows.slice(0, 12));
+      } else {
+        slashEl.hidden = true;
+        slashEl.innerHTML = '';
+      }
+    }
+    if (skills.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="4" class="muted-sm">No skill triggers recorded in this window.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = skills.slice(0, 10).map(function (sk) {
+      const bloatBadge = sk.isBloated ? '<span class="flag-pill is-warn">Bloated</span>' : '';
+      const scopeBadge = sk.scope ? '<span class="scope-tag mono">' + esc(sk.scope) + '</span>' : '';
+      return (
+        '<tr>' +
+        '<td><div class="cell-stack">' +
+          '<div class="cell-title-row"><strong class="mono">' + esc(sk.skillName || 'skill') + '</strong>' + bloatBadge + '</div>' +
+          (scopeBadge ? '<div>' + scopeBadge + '</div>' : '') +
+        '</div></td>' +
+        '<td class="num mono">' + fmtInt(sk.readCount) + '</td>' +
+        '<td class="num mono">~' + fmtTokens(sk.estimatedTokens) + '</td>' +
+        '<td class="num mono"><strong>' + fmtUSD(sk.carryCostUsd || 0) + '</strong></td>' +
         '</tr>'
       );
     }).join('');
@@ -1751,36 +2245,103 @@
     const p = state.rootPulse;
     const a = state.audit;
     const recs = [];
+    let topBloatedSkill = null;
+    let topColdCause = null;
+    let topHeavyTool = null;
 
     if (p && p.mode !== 'empty') {
       const s = p.summary || {};
       const gov = p.governance || {};
       const wl = p.wasteLedger || {};
+      const ci = p.cacheInsights || {};
+      const si = p.skillInsights || {};
       const warm = s.warmCacheHitRate != null ? Number(s.warmCacheHitRate) : Number(s.overallCacheHitRate || 0);
+
+      // Identify top cold-miss cause
+      const byCause = ci.coldMissByCause || {};
+      const causeEntries = Object.keys(byCause)
+        .map(function (k) { return { cause: k, count: Number(byCause[k]) || 0 }; })
+        .filter(function (x) { return x.count > 0; })
+        .sort(function (a, b) { return b.count - a.count; });
+      if (causeEntries.length > 0) {
+        topColdCause = causeEntries[0];
+      }
+
+      // Identify top bloated triggered skill
+      const skills = Array.isArray(si.skills) ? si.skills : [];
+      const bloatedSkills = skills
+        .filter(function (sk) { return Boolean(sk.isBloated); })
+        .sort(function (a, b) { return (Number(b.carryCostUsd) || 0) - (Number(a.carryCostUsd) || 0) || (Number(b.bytesRead) || 0) - (Number(a.bytesRead) || 0); });
+      if (bloatedSkills.length > 0) {
+        topBloatedSkill = bloatedSkills[0];
+      }
+
+      // Identify top heavy tool
+      const tools = Array.isArray(p.toolBreakdown) ? p.toolBreakdown.slice() : [];
+      tools.sort(function (a, b) { return (Number(b.carryCostUsd) || 0) - (Number(a.carryCostUsd) || 0) || (Number(b.totalOutputBytes) || 0) - (Number(a.totalOutputBytes) || 0); });
+      if (tools.length > 0) {
+        topHeavyTool = tools[0];
+      }
+
+      const coldCount = Number(ci.coldMissCount != null ? ci.coldMissCount : wl.coldMissCount) || 0;
+      const coldExtraUsd = Number(wl.coldMissExtraCostUsd) || 0;
       if (warm > 0 && warm < 80) {
+        const causeHint = topColdCause
+          ? ' Primary cause: ' + formatCauseLabel(topColdCause.cause) + ' (' + topColdCause.count + '/' + coldCount + ').'
+          : '';
         recs.push({
           sev: warm < 60 ? 'HIGH' : 'MEDIUM',
           title: 'Warm prefix cache hit rate is ' + warm.toFixed(1) + '% (target >= 80%)',
-          action: 'Avoid mid-session model switches and long idle gaps (>5 min) to preserve prefix cache hits.',
-          impact: wl.coldMissExtraUsd > 0 ? fmtUSD(wl.coldMissExtraUsd) + ' cold-miss overhead' : '',
+          action: 'Avoid mid-session model switches, prefix mutations, and long idle gaps (>5 min) to preserve prefix cache hits.' + causeHint,
+          impact: coldExtraUsd > 0 ? fmtUSD(coldExtraUsd) + ' cold-miss overhead' : '',
+        });
+      } else if (topColdCause && coldCount > 0 && coldExtraUsd >= 0.05) {
+        recs.push({
+          sev: coldExtraUsd >= 0.5 ? 'HIGH' : 'MEDIUM',
+          title: coldCount + ' prefix cache cold miss' + (coldCount === 1 ? '' : 'es') + ' — top cause: ' + formatCauseLabel(topColdCause.cause) + ' (' + topColdCause.count + ')',
+          action: 'Stabilize system prompt/tool prefix and avoid mid-session config or model changes to prevent cache flushes.',
+          impact: '+' + fmtUSD(coldExtraUsd) + ' extra',
         });
       }
+
+      if (topBloatedSkill) {
+        recs.push({
+          sev: (topBloatedSkill.carryCostUsd || 0) >= 0.1 ? 'HIGH' : 'MEDIUM',
+          title: 'Bloated skill triggered: ' + topBloatedSkill.skillName + ' (~' + fmtTokens(topBloatedSkill.estimatedTokens) + ' tok, ' + fmtInt(topBloatedSkill.readCount) + ' reads)',
+          action: 'Trim ' + topBloatedSkill.skillName + ' SKILL.md below 12 KB and move reference material into on-demand files.',
+          impact: (topBloatedSkill.carryCostUsd || 0) > 0 ? fmtUSD(topBloatedSkill.carryCostUsd) + ' carry' : '',
+        });
+      }
+
+      if (topHeavyTool && ((topHeavyTool.carryCostUsd || 0) >= 0.02 || (topHeavyTool.errors || 0) >= 3 || (topHeavyTool.totalOutputBytes || 0) >= 65536)) {
+        recs.push({
+          sev: (topHeavyTool.carryCostUsd || 0) >= 0.5 || (topHeavyTool.errors || 0) >= 5 ? 'HIGH' : 'MEDIUM',
+          title: 'Top heavy tool: ' + topHeavyTool.name + ' (' + fmtInt(topHeavyTool.calls) + ' calls, ' + fmtBytes(topHeavyTool.totalOutputBytes) + (topHeavyTool.errors > 0 ? ', ' + fmtInt(topHeavyTool.errors) + ' err' : '') + ')',
+          action: 'Scope ' + topHeavyTool.name + ' outputs with line ranges, head/tail limits, or quieter flags to reduce forward carry tokens.',
+          impact: (topHeavyTool.carryCostUsd || 0) > 0 ? fmtUSD(topHeavyTool.carryCostUsd) + ' carry' : '',
+        });
+      }
+
       if ((wl.duplicateReadCount || 0) > 0) {
         recs.push({
           sev: wl.duplicateReadCount >= 5 ? 'HIGH' : 'MEDIUM',
-          title: wl.duplicateReadCount + ' duplicate file-range read(s) (~' + fmtTokens(wl.duplicateReadTokens) + ' tok)',
-          action: 'Use targeted StartLine/EndLine on read_file instead of re-reading full files across turns.',
-          impact: wl.duplicateReadCarryUsd > 0 ? fmtUSD(wl.duplicateReadCarryUsd) + ' carry' : '',
+          title: wl.duplicateReadCount + ' duplicate file-range read(s) (~' + fmtTokens(wl.duplicateReadTokens || 0) + ' tok)',
+          action: 'Use targeted StartLine/EndLine on read_file instead of re-reading identical ranges across turns.',
+          impact: (wl.duplicateReadCostUsd || 0) > 0 ? fmtUSD(wl.duplicateReadCostUsd) + ' waste' : '',
         });
       }
-      if ((s.latestContextTokens || 0) >= 160000 || (s.surchargeLongContextGenerations || 0) > 0) {
+
+      const surchargeTurns = Number(ci.surchargeLongContextGenerations || s.treeSurchargeTurns) || 0;
+      const surchargeExtraUsd = Number(ci.surchargeExtraCostUsd) || 0;
+      if ((s.latestContextTokens || 0) >= 160000 || surchargeTurns > 0) {
         recs.push({
-          sev: (s.surchargeLongContextGenerations || 0) > 0 ? 'HIGH' : 'MEDIUM',
-          title: 'Context reached ' + fmtTokens(s.treePeakContextTokens || s.latestContextTokens) + ' tokens (' + (s.surchargeLongContextGenerations || 0) + ' >200K surcharge turns)',
+          sev: surchargeTurns > 0 ? 'HIGH' : 'MEDIUM',
+          title: 'Context reached ' + fmtTokens(s.treePeakContextTokens || s.latestContextTokens) + ' tokens (' + surchargeTurns + ' >200K surcharge turns)',
           action: 'Run /compact between major milestones to keep context crisp and avoid >200K surcharge tiers.',
-          impact: wl.surchargeExtraUsd > 0 ? fmtUSD(wl.surchargeExtraUsd) + ' surcharge' : '',
+          impact: surchargeExtraUsd > 0 ? fmtUSD(surchargeExtraUsd) + ' surcharge' : '',
         });
       }
+
       if ((gov.recommendations || []).length > 0) {
         gov.recommendations.slice(0, 3).forEach(function (gr) {
           const title = gr.title || gr.headline || gr.summary || '';
@@ -1814,17 +2375,29 @@
     const cid = (p && p.conversationId) || '';
     const ws = (a && a.workspace) || (p && p.cwd) || '';
     const s = (p && p.summary) || {};
+    const wl = (p && p.wasteLedger) || {};
+    const ci = (p && p.cacheInsights) || {};
     const promptLines = ['/tracer-analyze'];
     if (focusMode === 'doctor') {
       promptLines.push('Focus on my Turn-0 Context Tax Doctor findings and propose concrete fixes I can approve.');
     } else {
-      promptLines.push('Analyze my current session spend, cache efficiency, subagent tree, and Turn-0 context tax, then give a ranked optimization plan.');
+      promptLines.push('Analyze my current session spend, cache efficiency, tool usage, skill triggers, subagent tree, and Turn-0 context tax, then give a ranked optimization plan.');
     }
     if (cid) promptLines.push('Conversation ID: ' + cid);
     if (ws) promptLines.push('Workspace: ' + shortPath(ws));
     if (p && p.mode !== 'empty') {
       const warm = s.warmCacheHitRate != null ? Number(s.warmCacheHitRate) : Number(s.overallCacheHitRate || 0);
       promptLines.push('Observed session: ' + fmtUSD(s.actualCostUsd) + ' across ' + (s.generations || 0) + ' turns (' + (s.subagentCount || 0) + ' subagents, ' + warm.toFixed(1) + '% warm cache, peak ' + fmtTokens(s.treePeakContextTokens || s.peakContextTokens) + ' tok).');
+      if (topColdCause) {
+        const coldTot = Number(ci.coldMissCount != null ? ci.coldMissCount : wl.coldMissCount) || topColdCause.count;
+        promptLines.push('Top cold-miss cause: ' + formatCauseLabel(topColdCause.cause) + ' (' + topColdCause.count + '/' + coldTot + ' misses, ' + fmtUSD(wl.coldMissExtraCostUsd || 0) + ' extra).');
+      }
+      if (topBloatedSkill) {
+        promptLines.push('Top bloated skill: ' + topBloatedSkill.skillName + ' (' + (topBloatedSkill.scope || 'local') + ', ' + fmtInt(topBloatedSkill.readCount) + ' reads, ~' + fmtTokens(topBloatedSkill.estimatedTokens) + ' tok, ' + fmtUSD(topBloatedSkill.carryCostUsd || 0) + ' carry).');
+      }
+      if (topHeavyTool) {
+        promptLines.push('Top heavy tool: ' + topHeavyTool.name + ' (' + fmtInt(topHeavyTool.calls) + ' calls, ' + fmtInt(topHeavyTool.errors || 0) + ' err, ' + fmtBytes(topHeavyTool.totalOutputBytes) + ', ' + fmtUSD(topHeavyTool.carryCostUsd || 0) + ' carry).');
+      }
     }
     if (a) {
       promptLines.push('Observed Turn-0 tax: ' + fmtInt(a.estimatedTurn0Tokens) + ' tok (Grade ' + (a.grade || '—') + ', ' + (a.remediations || []).length + ' findings, ~' + fmtUSD(a.carry30TurnWarmProUsd) + '/30-turn carry).');
@@ -1836,6 +2409,15 @@
     ];
     if (p && p.mode !== 'empty') {
       mdLines.push('- **Session:** `' + (cid ? cid.slice(0, 8) : 'active') + '` · **' + fmtUSD(s.actualCostUsd) + '** (' + (s.generations || 0) + ' turns, ' + (s.subagentCount || 0) + ' subagents)');
+      if (topColdCause) {
+        mdLines.push('- **Top Cold-Miss Cause:** ' + formatCauseLabel(topColdCause.cause) + ' (' + topColdCause.count + ' misses, ' + fmtUSD(wl.coldMissExtraCostUsd || 0) + ' extra)');
+      }
+      if (topBloatedSkill) {
+        mdLines.push('- **Top Bloated Skill:** `' + topBloatedSkill.skillName + '` (~' + fmtTokens(topBloatedSkill.estimatedTokens) + ' tok, ' + fmtUSD(topBloatedSkill.carryCostUsd || 0) + ' carry)');
+      }
+      if (topHeavyTool) {
+        mdLines.push('- **Top Heavy Tool:** `' + topHeavyTool.name + '` (' + fmtInt(topHeavyTool.calls) + ' calls, ' + fmtBytes(topHeavyTool.totalOutputBytes) + ', ' + fmtUSD(topHeavyTool.carryCostUsd || 0) + ' carry)');
+      }
     }
     if (a) {
       mdLines.push('- **Turn-0 Context Tax:** **' + fmtInt(a.estimatedTurn0Tokens) + ' tok** (Grade ' + (a.grade || '—') + ', ~' + fmtUSD(a.carry30TurnWarmProUsd) + ' / 30 turns)');
@@ -2197,7 +2779,23 @@
     if (wasteBtn) {
       wasteBtn.addEventListener('click', function () {
         state.showAllWaste = !state.showAllWaste;
-        if (state.rootPulse) renderContextAndWaste(state.rootPulse);
+        if (state.rootPulse) renderContextManagement(state.rootPulse);
+      });
+    }
+
+    const consBtn = document.getElementById('top-consumers-expand-btn');
+    if (consBtn) {
+      consBtn.addEventListener('click', function () {
+        state.showAllConsumers = !state.showAllConsumers;
+        if (state.rootPulse) renderContextManagement(state.rootPulse);
+      });
+    }
+
+    const skillsBtn = document.getElementById('skills-expand-btn');
+    if (skillsBtn) {
+      skillsBtn.addEventListener('click', function () {
+        state.showAllSkills = !state.showAllSkills;
+        if (state.rootPulse) renderSkillInsights(state.rootPulse);
       });
     }
 
@@ -2205,7 +2803,7 @@
     if (toolsBtn) {
       toolsBtn.addEventListener('click', function () {
         state.showAllTools = !state.showAllTools;
-        if (state.rootPulse) renderToolsTable(state.rootPulse);
+        if (state.rootPulse) renderTools(state.rootPulse);
       });
     }
 
