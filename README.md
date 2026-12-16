@@ -104,7 +104,7 @@ http://127.0.0.1:18970/?demo=true
 
 ## Antigravity Plugin & Sidecar Setup
 
-Running `./install.sh` builds `bin/tracer` and links this repository into `~/.gemini/config/plugins/antigravity-tracer`.
+Running `./install.sh` builds `bin/tracer-core` (invoked via the `bin/tracer` POSIX launcher) and links this repository into `~/.gemini/config/plugins/antigravity-tracer`.
 
 The plugin ships ready-to-use manifests:
 - `plugin.json` — Plugin metadata (`antigravity-tracer`)
@@ -120,7 +120,7 @@ The plugin ships ready-to-use manifests:
 ```bash
 make vet
 make test      # Runs go test -race -count=1 ./...
-make build     # Builds bin/tracer
+make build     # Builds bin/tracer-core (invoked via bin/tracer)
 ```
 
 ---

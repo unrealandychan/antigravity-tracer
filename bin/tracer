@@ -1,0 +1,70 @@
+#!/usr/bin/env sh
+# SPDX-License-Identifier: Apache-2.0
+# Local-only POSIX launcher for Antigravity Tracer (zero network calls).
+
+set -eu
+
+SOURCE="$0"
+while [ -L "$SOURCE" ]; do
+  DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+  TARGET="$(readlink "$SOURCE")"
+  case "$TARGET" in
+    /*) SOURCE="$TARGET" ;;
+    *) SOURCE="$DIR/$TARGET" ;;
+  esac
+done
+
+SCRIPT_DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+PLUGIN_ROOT="$(cd -P "$SCRIPT_DIR/.." && pwd)"
+CORE_BIN="$SCRIPT_DIR/tracer-core"
+DATA_BIN="${TRACER_DATA_DIR:-${HOME:-/tmp}/.gemini/antigravity-tracer-data}/bin/tracer-core"
+
+if [ -x "$CORE_BIN" ]; then
+  exec "$CORE_BIN" "$@"
+fi
+if [ -x "$DATA_BIN" ]; then
+  exec "$DATA_BIN" "$@"
+fi
+
+TARGET_BIN="$CORE_BIN"
+if [ ! -w "$SCRIPT_DIR" ]; then
+  mkdir -p "$(dirname "$DATA_BIN")"
+  TARGET_BIN="$DATA_BIN"
+fi
+
+# Bootstrap tracer-core locally from source if missing (zero network egress).
+find_go_bin() {
+  if command -v go >/dev/null 2>&1; then
+    command -v go
+    return 0
+  fi
+  if [ -n "${HOME:-}" ] && [ -d "$HOME/.local/share/mise/installs/go" ]; then
+    for cand in "$HOME"/.local/share/mise/installs/go/*/bin/go; do
+      if [ -x "$cand" ]; then
+        echo "$cand"
+        return 0
+      fi
+    done
+  fi
+  for cand in /usr/local/go/bin/go /opt/homebrew/bin/go /usr/bin/go "${HOME:-}/go/bin/go" "${HOME:-}/.local/bin/go"; do
+    if [ -x "$cand" ]; then
+      echo "$cand"
+      return 0
+    fi
+  done
+  return 1
+}
+
+if GO_BIN="$(find_go_bin)"; then
+  STAGE_BIN="${TARGET_BIN}.tmp.$$"
+  trap 'rm -f "$STAGE_BIN"' EXIT
+  CGO_ENABLED=0 "$GO_BIN" build -C "$PLUGIN_ROOT" -trimpath -ldflags="-s -w" -o "$STAGE_BIN" ./cmd/tracer 1>&2
+  chmod 0755 "$STAGE_BIN"
+  mv -f "$STAGE_BIN" "$TARGET_BIN"
+  trap - EXIT
+else
+  echo "antigravity-tracer: bin/tracer-core not found and no local Go (>= 1.22) compiler is available. Run ./install.sh to build locally." >&2
+  exit 1
+fi
+
+exec "$TARGET_BIN" "$@"

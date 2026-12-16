@@ -39,11 +39,12 @@ fi
 
 echo "Building Antigravity Tracer locally from ${SCRIPT_DIR}..."
 mkdir -p "${SCRIPT_DIR}/bin"
-stage="${SCRIPT_DIR}/bin/tracer.tmp.$$"
+chmod 0755 "${SCRIPT_DIR}/bin/tracer"
+stage="${SCRIPT_DIR}/bin/tracer-core.tmp.$$"
 trap 'rm -f "${stage}"' EXIT
 CGO_ENABLED=0 "${GO_BIN}" build -C "${SCRIPT_DIR}" -trimpath -ldflags="-s -w" -o "${stage}" ./cmd/tracer
 chmod 0755 "${stage}"
-mv -f "${stage}" "${SCRIPT_DIR}/bin/tracer"
+mv -f "${stage}" "${SCRIPT_DIR}/bin/tracer-core"
 
 # Link plugin directory into ~/.gemini/config/plugins/antigravity-tracer if not already in place.
 if [[ "${SCRIPT_DIR}" != "${TRACER_INSTALL_DIR}" ]]; then

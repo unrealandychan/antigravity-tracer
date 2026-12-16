@@ -16,7 +16,9 @@ CONTEXT.md
 skill-runs.jsonl
 
 # Compiled Local Binaries & Runtime Artifacts
-/bin/
+/bin/tracer-core
+/bin/tracer-core.*
+/bin/tracer.tmp.*
 /tracer
 /tracer-core
 dist/

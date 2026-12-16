@@ -18,7 +18,7 @@ help:
 	@printf "Targets:\n"
 	@printf "  %-14s %s\n" \
 		"help" "Show available targets and usage" \
-		"build" "Build bin/tracer atomically via temp file rename" \
+		"build" "Build bin/tracer-core atomically via temp file rename" \
 		"ui-check" "Check JavaScript syntax in ui/app.js" \
 		"vet" "Run go vet across all packages" \
 		"test-fast" "Run ui-check, vet, and cached unit tests" \
@@ -27,20 +27,21 @@ help:
 		"check" "Run ui-check, vet, test, build, and validate in sequence" \
 		"all" "Alias for check" \
 		"dist" "Cross-compile local release binaries and dist/SHA256SUMS" \
-		"serve" "Build bin/tracer and run localhost HTTP/SSE server (127.0.0.1)" \
-		"restart" "Build bin/tracer, restart standalone server, and signal IDE Sidecar" \
-		"status" "Build bin/tracer and print current local session HUD status" \
+		"serve" "Build bin/tracer-core and run localhost HTTP/SSE server (127.0.0.1)" \
+		"restart" "Build bin/tracer-core, restart standalone server, and signal IDE Sidecar" \
+		"status" "Build bin/tracer-core and print current local session HUD status" \
 		"clean" "Remove dist/ and staging temp files" \
-		"clean-all" "Remove all build artifacts including bin/"
+		"clean-all" "Remove compiled binaries (keeps tracked bin/tracer launcher)"
 
 build:
 	@set -euo pipefail; \
 	mkdir -p bin; \
-	stage="bin/tracer.tmp.$$$$"; \
+	chmod 0755 bin/tracer; \
+	stage="bin/tracer-core.tmp.$$$$"; \
 	trap 'rm -f "$$stage"' EXIT; \
 	CGO_ENABLED=0 "$(GO)" build -trimpath -ldflags="$(LDFLAGS)" -o "$$stage" ./cmd/tracer; \
 	chmod 0755 "$$stage"; \
-	mv -f "$$stage" bin/tracer
+	mv -f "$$stage" bin/tracer-core
 
 ui-check:
 	@if command -v "$(NODE)" >/dev/null 2>&1; then \
@@ -100,7 +101,7 @@ status: build
 	./bin/tracer status
 
 clean:
-	rm -rf dist bin/tracer.tmp.*
+	rm -rf dist bin/tracer-core.tmp.* bin/tracer.tmp.*
 
 clean-all: clean
-	rm -rf bin
+	rm -f bin/tracer-core

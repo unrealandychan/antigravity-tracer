@@ -1,8 +1,9 @@
 {
   "mcpServers": {
     "tracer": {
-      "command": "${PLUGIN_ROOT}/bin/tracer",
+      "command": "sh",
       "args": [
+        "${PLUGIN_ROOT}/bin/tracer",
         "mcp"
       ],
       "env": {
