@@ -4,6 +4,8 @@
 
 Antigravity Tracer reads your local conversation transcripts on disk (`~/.gemini/antigravity/brain/`) and streams live context fill, prefix-cache hit rates, token counts, subagent rollups, and deterministic USD cost estimates over `http://127.0.0.1:18970`.
 
+> **Architecture Deep-Dive:** See [docs/SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md) for the complete system design, data-flow diagrams, token accounting semantics, subagent/swarm DAG reconciliation, caching model, and security boundary.
+
 ---
 
 ## Privacy & Zero-Egress Guarantee
@@ -61,9 +63,9 @@ http://127.0.0.1:18970/?demo=true
 ```
 
 ### Views
-- **Live Session** (`/`): 4-KPI executive strip (200K Context Cliff, Warm Cache Hit %, Session Cost USD, Turns & Subagents), Turn-by-Turn Context & Cache SVG timeline, Context Breakdown & Waste Signals, Tools & Subagent Rollup, and collapsible Turn Ledger.
-- **Local History** (`/history`): `7D | 30D | All` window toggle, 4 summary KPIs, Daily Spend & Cache Trend chart, clickable Local Sessions table, and Workspaces / Model Tier mix.
-- **Rate Card & Doctor** (`/diagnostics`): Editable local pricing rate card (`GET/POST /api/pricing`, `POST /api/pricing/reset`), Turn-0 Context Tax Doctor (`/api/audit`), local session budget guardrail (`/api/budget`), and privacy/accuracy verification card.
+- **Live Session** (`/`): Sticky Schiphol-Yellow **Signal Band** (Clearance status, `Parent + Subagents = Total` reconciliation equation, 200K Cliff Fill, Warm Cache & Errors), Turn-by-Turn Context & Cache Profile SVG, clickable **Agent Reconciliation Gate** (inspect Parent or any Subagent in place), Measured Tokens by Model, Estimated Context Breakdown & Waste Signals, Tools & Reliability, and collapsible Verifiable Turn Ledger.
+- **Local History** (`/history`): `7D | 30D | All Indexed` window toggle, reconciled summary Signal Band, Daily Spend & Cache Trend chart, clickable Indexed Local Sessions table, and Workspaces / Model Tier mix.
+- **Rate Card & Doctor** (`/diagnostics`): Editable local pricing rate card (official 10% Gemini 2.5 cache-read defaults, `GET/POST /api/pricing`, `POST /api/pricing/reset`), Turn-0 Context Tax Doctor (`/api/audit`), local session budget guardrail (`/api/budget`), and privacy/accuracy verification card.
 - **Compact Sidebar HUD** (`/hud`): Zero-overflow ~300px live sidebar widget for Antigravity Sidecar or narrow panes.
 
 ---
