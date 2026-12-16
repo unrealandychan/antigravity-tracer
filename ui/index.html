@@ -52,6 +52,13 @@
           </svg>
         </button>
 
+        <button id="advisor-open-btn" type="button" class="control-btn" title="Analyze telemetry & trigger /tracer-analyze recommendations">
+          <svg class="icon-svg" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M8 2l1.6 3.9L13.5 7.5l-3.9 1.6L8 13l-1.6-3.9L2.5 7.5l3.9-1.6L8 2z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/>
+          </svg>
+          <span>Analyze</span>
+        </button>
+
         <button id="export-btn" type="button" class="control-btn btn-accent" aria-haspopup="menu" aria-expanded="false" data-tip="local_export">
           <svg class="icon-svg" viewBox="0 0 16 16" fill="none" aria-hidden="true">
             <path d="M8 2.5v7.5m0 0L5.2 7.2M8 10l2.8-2.8M2.5 12.5h11" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/>
@@ -494,6 +501,7 @@
             <h2 class="panel-title" data-tip="turn0_doctor">Turn-0 Context Tax Doctor</h2>
             <div class="panel-actions">
               <span id="doctor-grade-badge" class="panel-badge mono">Grade —</span>
+              <button id="doctor-analyze-btn" type="button" class="btn-primary btn-sm">Analyze &amp; Fix</button>
               <button id="doctor-refresh-btn" type="button" class="btn-secondary btn-sm">Re-scan</button>
             </div>
           </div>
@@ -639,6 +647,10 @@
           <span id="hud-signal-text">Monitoring local transcripts on 127.0.0.1</span>
         </div>
 
+        <button id="hud-analyze-btn" type="button" class="btn-secondary hud-open-btn">
+          <span>Analyze &amp; Recommend</span>
+        </button>
+
         <a id="hud-open-full" href="/" target="_blank" rel="noopener" class="btn-primary hud-open-btn">
           <span>Open Full Console</span>
           <svg class="icon-svg" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -663,6 +675,31 @@
       <span>Tabular Spreadsheet</span>
       <span class="popover-ext mono">.csv</span>
     </button>
+  </div>
+
+  <div id="advisor-modal" class="advisor-backdrop" role="dialog" aria-modal="true" aria-labelledby="advisor-modal-title" hidden>
+    <div class="advisor-dialog">
+      <div class="advisor-header">
+        <div>
+          <h2 id="advisor-modal-title" class="panel-title">Analysis &amp; Optimization Recommendations</h2>
+          <p id="advisor-subtitle" class="panel-desc">Grounded local diagnosis + ready-to-run <code>/tracer-analyze</code> skill prompt.</p>
+        </div>
+        <button id="advisor-close-btn" type="button" class="btn-secondary btn-sm" aria-label="Close analysis">Close</button>
+      </div>
+      <div id="advisor-summary-strip" class="advisor-summary-strip mono"></div>
+      <div id="advisor-recs-list" class="signal-list"></div>
+      <div class="advisor-skill-box">
+        <div class="advisor-skill-head">
+          <span class="subpanel-title">Trigger Skill in Antigravity Chat (<code>/tracer-analyze</code>)</span>
+          <div class="advisor-skill-actions">
+            <button id="advisor-copy-md-btn" type="button" class="btn-secondary btn-sm">Copy Markdown</button>
+            <button id="advisor-copy-prompt-btn" type="button" class="btn-primary btn-sm">Copy /tracer-analyze Prompt</button>
+          </div>
+        </div>
+        <textarea id="advisor-prompt-text" class="advisor-prompt mono" rows="4" readonly aria-label="Generated /tracer-analyze prompt"></textarea>
+        <div id="advisor-feedback" class="inline-feedback-text" role="status" aria-live="polite"></div>
+      </div>
+    </div>
   </div>
 
   <div id="metric-tooltip" class="metric-tooltip" role="tooltip" hidden>

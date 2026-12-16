@@ -1073,7 +1073,7 @@
       const isCkpt = t.anomaly === 'checkpoint_summary';
 
       svg += '<g class="chart-hit" tabindex="0" data-turn-idx="' + idx + '">';
-      svg += '<rect class="chart-bar-hi" x="' + (padL + idx * slotW).toFixed(1) + '" y="' + padT + '" width="' + slotW.toFixed(1) + '" height="' + plotH + '" fill="var(--signal-yellow)" fill-opacity="0"/>';
+      svg += '<rect class="chart-bar-hi" x="' + (padL + idx * slotW).toFixed(1) + '" y="' + padT + '" width="' + slotW.toFixed(1) + '" height="' + plotH + '" fill="var(--accent-primary)" fill-opacity="0"/>';
       if (hCache > 0) {
         svg += '<rect x="' + bx.toFixed(1) + '" y="' + yCacheTop.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + hCache.toFixed(1) + '" rx="2" fill="var(--series-cache)"/>';
       }
@@ -1081,7 +1081,7 @@
         svg += '<rect x="' + bx.toFixed(1) + '" y="' + yPromptTop.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + hIn.toFixed(1) + '" rx="2" fill="' + (isCliff ? 'var(--series-cliff)' : 'var(--series-input)') + '"/>';
       }
       if (isCkpt) {
-        svg += '<circle cx="' + cx.toFixed(1) + '" cy="' + (yPromptTop - 5).toFixed(1) + '" r="3.2" fill="var(--signal-yellow)" stroke="var(--signal-ink)" stroke-width="1"/>';
+        svg += '<circle cx="' + cx.toFixed(1) + '" cy="' + (yPromptTop - 5).toFixed(1) + '" r="3.2" fill="var(--accent-primary)" stroke="var(--surface-card)" stroke-width="1"/>';
       }
       if (idx === 0 || idx === n - 1 || idx % labelStep === 0) {
         svg += '<text x="' + cx.toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle" font-size="' + axisFont + '" fill="var(--ink-muted)" font-family="var(--font-mono)">T' + t.generationIndex + '</text>';
@@ -1402,7 +1402,7 @@
       }
 
       svg += '<g class="chart-hit" tabindex="0" data-day-idx="' + idx + '">';
-      svg += '<rect class="chart-bar-hi" x="' + (padL + idx * slotW).toFixed(1) + '" y="' + padT + '" width="' + slotW.toFixed(1) + '" height="' + plotH + '" fill="var(--signal-yellow)" fill-opacity="0"/>';
+      svg += '<rect class="chart-bar-hi" x="' + (padL + idx * slotW).toFixed(1) + '" y="' + padT + '" width="' + slotW.toFixed(1) + '" height="' + plotH + '" fill="var(--accent-primary)" fill-opacity="0"/>';
       if ((pt.actualCostUsd || 0) > 0) {
         svg += '<rect x="' + bx.toFixed(1) + '" y="' + yTop.toFixed(1) + '" width="' + barW.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="2" fill="var(--series-input)"/>';
       }
@@ -1720,6 +1720,211 @@
     const badge = document.getElementById('budget-status-badge');
     badge.textContent = b.enabled ? 'Active · ' + fmtUSD(b.maxSessionUsd) : 'Off';
     badge.className = 'panel-badge ' + (b.enabled ? 'is-ok' : '');
+  }
+
+  // ==================== ANALYSIS & RECOMMENDATIONS MODAL ====================
+  function copyTextToClipboard(text) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      return navigator.clipboard.writeText(text).then(function () { return true; }).catch(function () { return fallbackCopy(text); });
+    }
+    return Promise.resolve(fallbackCopy(text));
+  }
+
+  function fallbackCopy(text) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function buildAdvisorBundle(focusMode) {
+    const p = state.rootPulse;
+    const a = state.audit;
+    const recs = [];
+
+    if (p && p.mode !== 'empty') {
+      const s = p.summary || {};
+      const gov = p.governance || {};
+      const wl = p.wasteLedger || {};
+      const warm = s.warmCacheHitRate != null ? Number(s.warmCacheHitRate) : Number(s.overallCacheHitRate || 0);
+      if (warm > 0 && warm < 80) {
+        recs.push({
+          sev: warm < 60 ? 'HIGH' : 'MEDIUM',
+          title: 'Warm prefix cache hit rate is ' + warm.toFixed(1) + '% (target >= 80%)',
+          action: 'Avoid mid-session model switches and long idle gaps (>5 min) to preserve prefix cache hits.',
+          impact: wl.coldMissExtraUsd > 0 ? fmtUSD(wl.coldMissExtraUsd) + ' cold-miss overhead' : '',
+        });
+      }
+      if ((wl.duplicateReadCount || 0) > 0) {
+        recs.push({
+          sev: wl.duplicateReadCount >= 5 ? 'HIGH' : 'MEDIUM',
+          title: wl.duplicateReadCount + ' duplicate file-range read(s) (~' + fmtTokens(wl.duplicateReadTokens) + ' tok)',
+          action: 'Use targeted StartLine/EndLine on read_file instead of re-reading full files across turns.',
+          impact: wl.duplicateReadCarryUsd > 0 ? fmtUSD(wl.duplicateReadCarryUsd) + ' carry' : '',
+        });
+      }
+      if ((s.latestContextTokens || 0) >= 160000 || (s.surchargeLongContextGenerations || 0) > 0) {
+        recs.push({
+          sev: (s.surchargeLongContextGenerations || 0) > 0 ? 'HIGH' : 'MEDIUM',
+          title: 'Context reached ' + fmtTokens(s.treePeakContextTokens || s.latestContextTokens) + ' tokens (' + (s.surchargeLongContextGenerations || 0) + ' >200K surcharge turns)',
+          action: 'Run /compact between major milestones to keep context crisp and avoid >200K surcharge tiers.',
+          impact: wl.surchargeExtraUsd > 0 ? fmtUSD(wl.surchargeExtraUsd) + ' surcharge' : '',
+        });
+      }
+      if ((gov.recommendations || []).length > 0) {
+        gov.recommendations.slice(0, 3).forEach(function (gr) {
+          const title = gr.title || gr.headline || gr.summary || '';
+          const act = gr.action || gr.recommendation || gr.detail || '';
+          if (!title) return;
+          const dup = recs.some(function (x) { return x.title === title; });
+          if (!dup) {
+            recs.push({
+              sev: String(gr.severity || 'MEDIUM').toUpperCase(),
+              title: title,
+              action: act,
+              impact: gr.potentialSavingsUsd > 0 ? fmtUSD(gr.potentialSavingsUsd) + ' potential' : '',
+            });
+          }
+        });
+      }
+    }
+
+    if (a && (a.remediations || []).length > 0) {
+      a.remediations.slice(0, 4).forEach(function (r) {
+        recs.push({
+          sev: String(r.severity || 'MEDIUM').toUpperCase(),
+          title: r.title || 'Turn-0 context tax finding',
+          action: r.action || '',
+          impact: (r.reclaimableTurn0Tok > 0 ? '-' + fmtTokens(r.reclaimableTurn0Tok) + ' tok' : '') +
+            (r.savings30TurnProUsd > 0 ? ' · ' + fmtUSD(r.savings30TurnProUsd) + '/30t' : ''),
+        });
+      });
+    }
+
+    const cid = (p && p.conversationId) || '';
+    const ws = (a && a.workspace) || (p && p.cwd) || '';
+    const s = (p && p.summary) || {};
+    const promptLines = ['/tracer-analyze'];
+    if (focusMode === 'doctor') {
+      promptLines.push('Focus on my Turn-0 Context Tax Doctor findings and propose concrete fixes I can approve.');
+    } else {
+      promptLines.push('Analyze my current session spend, cache efficiency, subagent tree, and Turn-0 context tax, then give a ranked optimization plan.');
+    }
+    if (cid) promptLines.push('Conversation ID: ' + cid);
+    if (ws) promptLines.push('Workspace: ' + shortPath(ws));
+    if (p && p.mode !== 'empty') {
+      const warm = s.warmCacheHitRate != null ? Number(s.warmCacheHitRate) : Number(s.overallCacheHitRate || 0);
+      promptLines.push('Observed session: ' + fmtUSD(s.actualCostUsd) + ' across ' + (s.generations || 0) + ' turns (' + (s.subagentCount || 0) + ' subagents, ' + warm.toFixed(1) + '% warm cache, peak ' + fmtTokens(s.treePeakContextTokens || s.peakContextTokens) + ' tok).');
+    }
+    if (a) {
+      promptLines.push('Observed Turn-0 tax: ' + fmtInt(a.estimatedTurn0Tokens) + ' tok (Grade ' + (a.grade || '—') + ', ' + (a.remediations || []).length + ' findings, ~' + fmtUSD(a.carry30TurnWarmProUsd) + '/30-turn carry).');
+    }
+
+    const mdLines = [
+      '### Antigravity Tracer — Analysis & Recommendations',
+      '',
+    ];
+    if (p && p.mode !== 'empty') {
+      mdLines.push('- **Session:** `' + (cid ? cid.slice(0, 8) : 'active') + '` · **' + fmtUSD(s.actualCostUsd) + '** (' + (s.generations || 0) + ' turns, ' + (s.subagentCount || 0) + ' subagents)');
+    }
+    if (a) {
+      mdLines.push('- **Turn-0 Context Tax:** **' + fmtInt(a.estimatedTurn0Tokens) + ' tok** (Grade ' + (a.grade || '—') + ', ~' + fmtUSD(a.carry30TurnWarmProUsd) + ' / 30 turns)');
+    }
+    mdLines.push('');
+    recs.forEach(function (r, idx) {
+      mdLines.push((idx + 1) + '. **[' + r.sev + '] ' + r.title + '**' + (r.impact ? ' (' + r.impact + ')' : '') + (r.action ? ' — ' + r.action : ''));
+    });
+
+    return {
+      recs: recs,
+      prompt: promptLines.join('\n'),
+      markdown: mdLines.join('\n'),
+    };
+  }
+
+  async function openAdvisorModal(focusMode) {
+    const modal = document.getElementById('advisor-modal');
+    if (!modal) return;
+    const strip = document.getElementById('advisor-summary-strip');
+    const list = document.getElementById('advisor-recs-list');
+    const promptEl = document.getElementById('advisor-prompt-text');
+    const fb = document.getElementById('advisor-feedback');
+
+    modal.hidden = false;
+    if (fb) fb.textContent = '';
+    if (list) list.innerHTML = '<div class="muted-sm">Loading fresh local telemetry &amp; Turn-0 audit…</div>';
+
+    const tasks = [];
+    if (!state.audit) {
+      const qs = buildAuditQuery(true);
+      tasks.push(
+        apiFetch('/api/audit' + (qs ? '?' + qs : ''), { cache: 'no-store' })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (d) { if (d) state.audit = d; })
+          .catch(function () {})
+      );
+    }
+    if (!state.rootPulse) {
+      tasks.push(fetchLivePulse());
+    }
+    if (tasks.length > 0) {
+      await Promise.all(tasks);
+    }
+
+    const bundle = buildAdvisorBundle(focusMode);
+    const p = state.rootPulse;
+    const a = state.audit;
+    const s = (p && p.summary) || {};
+    const chips = [];
+    if (p && p.mode !== 'empty') {
+      chips.push('Session: ' + fmtUSD(s.actualCostUsd) + ' (' + (s.generations || 0) + ' turns)');
+      const warm = s.warmCacheHitRate != null ? Number(s.warmCacheHitRate) : Number(s.overallCacheHitRate || 0);
+      chips.push('Warm Cache: ' + warm.toFixed(1) + '%');
+    }
+    if (a) {
+      chips.push('Turn-0 Tax: ' + fmtInt(a.estimatedTurn0Tokens) + ' tok (Grade ' + (a.grade || '—') + ')');
+      chips.push('Findings: ' + (a.remediations || []).length);
+    }
+    if (strip) {
+      strip.innerHTML = chips.map(function (c) { return '<span>' + esc(c) + '</span>'; }).join('');
+    }
+    if (list) {
+      list.innerHTML = bundle.recs.length === 0
+        ? '<div class="signal-item"><div class="signal-item-main"><span class="signal-sev-dot is-ok"></span><span>No major efficiency issues detected. Session cache and Turn-0 overhead look healthy.</span></div></div>'
+        : bundle.recs.slice(0, 8).map(function (r) {
+            const dotCls = r.sev === 'HIGH' ? 'is-crit' : 'is-warn';
+            return (
+              '<div class="signal-item">' +
+                '<div class="signal-item-main">' +
+                  '<span class="signal-sev-dot ' + dotCls + '"></span>' +
+                  '<span><strong>[' + esc(r.sev) + '] ' + esc(r.title) + '</strong>' +
+                  (r.action ? '<br><span class="muted-sm">' + esc(r.action) + '</span>' : '') +
+                  '</span>' +
+                '</div>' +
+                (r.impact ? '<span class="sub-meta-pill mono">' + esc(r.impact) + '</span>' : '') +
+              '</div>'
+            );
+          }).join('');
+    }
+    if (promptEl) {
+      promptEl.value = bundle.prompt;
+      promptEl.dataset.markdown = bundle.markdown;
+    }
+  }
+
+  function closeAdvisorModal() {
+    const modal = document.getElementById('advisor-modal');
+    if (modal) modal.hidden = true;
   }
 
   // ==================== COMPACT SIDEBAR HUD (/hud) ====================
@@ -2120,6 +2325,52 @@
     const doctorRefreshBtn = document.getElementById('doctor-refresh-btn');
     if (doctorRefreshBtn) {
       doctorRefreshBtn.addEventListener('click', rescanDoctor);
+    }
+
+    const advisorOpenBtn = document.getElementById('advisor-open-btn');
+    if (advisorOpenBtn) {
+      advisorOpenBtn.addEventListener('click', function () { openAdvisorModal('session'); });
+    }
+    const doctorAnalyzeBtn = document.getElementById('doctor-analyze-btn');
+    if (doctorAnalyzeBtn) {
+      doctorAnalyzeBtn.addEventListener('click', function () { openAdvisorModal('doctor'); });
+    }
+    const hudAnalyzeBtn = document.getElementById('hud-analyze-btn');
+    if (hudAnalyzeBtn) {
+      hudAnalyzeBtn.addEventListener('click', function () { openAdvisorModal('session'); });
+    }
+    const advisorCloseBtn = document.getElementById('advisor-close-btn');
+    if (advisorCloseBtn) {
+      advisorCloseBtn.addEventListener('click', closeAdvisorModal);
+    }
+    const advisorModal = document.getElementById('advisor-modal');
+    if (advisorModal) {
+      advisorModal.addEventListener('click', function (e) {
+        if (e.target === advisorModal) closeAdvisorModal();
+      });
+    }
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') closeAdvisorModal();
+    });
+    const copyPromptBtn = document.getElementById('advisor-copy-prompt-btn');
+    if (copyPromptBtn) {
+      copyPromptBtn.addEventListener('click', async function () {
+        const promptEl = document.getElementById('advisor-prompt-text');
+        const fb = document.getElementById('advisor-feedback');
+        if (!promptEl) return;
+        const ok = await copyTextToClipboard(promptEl.value);
+        if (fb) fb.textContent = ok ? 'Copied /tracer-analyze prompt — paste into Antigravity chat to run!' : 'Select and copy the prompt above.';
+      });
+    }
+    const copyMdBtn = document.getElementById('advisor-copy-md-btn');
+    if (copyMdBtn) {
+      copyMdBtn.addEventListener('click', async function () {
+        const promptEl = document.getElementById('advisor-prompt-text');
+        const fb = document.getElementById('advisor-feedback');
+        if (!promptEl) return;
+        const ok = await copyTextToClipboard(promptEl.dataset.markdown || promptEl.value);
+        if (fb) fb.textContent = ok ? 'Copied Markdown recommendations report.' : 'Copy failed.';
+      });
     }
 
     const budgetForm = document.getElementById('budget-form');

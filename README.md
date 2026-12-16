@@ -112,7 +112,7 @@ The plugin ships ready-to-use manifests:
 - `sidecars/tracer/sidecar.json` — Registers **Tracer HUD** (`/hud` sidebar) and **Tracer Console** (`/` aux pane)
 - `mcp_config.json` — Registers the local stdio MCP server (`tracer://session/hud`, `tracer://overall/7d`, `tracer://waterfall/current`, `tracer://audit/context-tax`)
 - `hooks.json` — Local lifecycle hooks for workspace/branch attribution and optional budget/cliff warnings
-- `skills/tracer/SKILL.md`, `skills/tracer-pricing/SKILL.md` & `agents/tracer-auditor.md` — Local telemetry skill, pricing rate-card updater skill (`/tracer-pricing`), and Flash-tier auditor agent
+- `skills/tracer/SKILL.md`, `skills/tracer-analyze/SKILL.md`, `skills/tracer-pricing/SKILL.md` & `agents/tracer-auditor.md` — Local telemetry skill, analysis & recommendations skill (`/tracer-analyze`, also triggerable from the UI), pricing rate-card updater skill (`/tracer-pricing`), and Flash-tier auditor agent
 
 ---
 
