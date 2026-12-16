@@ -1524,6 +1524,14 @@ summary:focus-visible,
   color: var(--status-ok);
 }
 
+.doctor-scan-meta {
+  font-size: 11px;
+  color: var(--ink-muted);
+  margin: -4px 0 12px;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
 .doctor-summary-row {
   display: flex;
   align-items: flex-end;

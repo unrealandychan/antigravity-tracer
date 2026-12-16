@@ -197,10 +197,7 @@ func displayRelOrHome(path, cwd, home string) string {
 func AuditContextTax(opts AuditOptions) models.ContextTaxAudit {
 	paths := resolveAuditPaths(opts)
 	pCfg := pricing.LoadConfig(paths.dataDir)
-	proTier, ok := pCfg.Tiers["pro"]
-	if !ok {
-		proTier = pricing.DefaultTiers()["pro"]
-	}
+	proTier := pricing.FrontierCounterfactualTier(pCfg.Tiers)
 
 	seenFiles := make(map[string]bool)
 	seenPluginDirs := make(map[string]bool)

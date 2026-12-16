@@ -549,15 +549,53 @@
     } catch (_) {}
   }
 
-  async function fetchDiagnostics() {
+  function buildAuditQuery(bustCache) {
     const qAudit = new URLSearchParams();
     if (state.demo) qAudit.set('demo', '1');
-    if (state.workspace) qAudit.set('workspace', state.workspace);
+    const ws = state.workspace || (state.rootPulse && state.rootPulse.cwd) || '';
+    if (ws) qAudit.set('cwd', ws);
+    if (bustCache) qAudit.set('_t', String(Date.now()));
+    return qAudit.toString();
+  }
+
+  async function rescanDoctor() {
+    const btn = document.getElementById('doctor-refresh-btn');
+    const metaEl = document.getElementById('doctor-scan-meta');
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = 'Scanning…';
+    }
+    if (metaEl) {
+      metaEl.textContent = 'Scanning local rules, plugins, skills & MCP schemas on disk…';
+    }
+    try {
+      const qs = buildAuditQuery(true);
+      const aRes = await apiFetch('/api/audit' + (qs ? '?' + qs : ''), { cache: 'no-store' });
+      if (!aRes.ok) throw new Error('HTTP ' + aRes.status);
+      state.audit = await aRes.json();
+      renderDoctorPanel();
+      renderDiagnosticsSignalBand();
+      if (btn) btn.textContent = 'Scanned ✓';
+    } catch (err) {
+      if (metaEl) metaEl.textContent = 'Re-scan failed: ' + (err && err.message ? err.message : 'local server unreachable');
+      if (btn) btn.textContent = 'Retry';
+    } finally {
+      setTimeout(function () {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = 'Re-scan';
+        }
+      }, 1400);
+    }
+  }
+
+  async function fetchDiagnostics() {
+    const qs = buildAuditQuery(true);
     try {
       const [pRes, aRes, bRes] = await Promise.all([
-        apiFetch('/api/pricing'),
-        apiFetch('/api/audit' + (qAudit.toString() ? '?' + qAudit.toString() : '')),
-        apiFetch('/api/budget'),
+        apiFetch('/api/pricing', { cache: 'no-store' }),
+        apiFetch('/api/audit' + (qs ? '?' + qs : ''), { cache: 'no-store' }),
+        apiFetch('/api/budget', { cache: 'no-store' }),
       ]);
       if (pRes.ok) {
         state.pricing = await pRes.json();
@@ -1556,6 +1594,24 @@
     gradeEl.textContent = 'Grade ' + (a.grade || '—') + ' (' + (a.healthScore || 0) + ')';
     gradeEl.className = 'panel-badge mono ' + ((a.healthScore || 0) >= 80 ? 'is-ok' : (a.healthScore || 0) >= 60 ? 'is-warn' : 'is-crit');
 
+    const rulesArr = a.rules || [];
+    const pluginsArr = a.plugins || [];
+    const skillsArr = a.skills || [];
+    const mcpArr = a.mcpServers || [];
+    const metaEl = document.getElementById('doctor-scan-meta');
+    if (metaEl) {
+      const scannedAt = a.generatedAt ? new Date(a.generatedAt).toLocaleTimeString() : new Date().toLocaleTimeString();
+      const wsLabel = a.workspace ? shortPath(a.workspace) : 'global config';
+      const carryStr = a.carry30TurnWarmProUsd != null ? ' · ~' + fmtUSD(a.carry30TurnWarmProUsd) + ' / 30-turn carry' : '';
+      metaEl.textContent =
+        (state.demo ? 'DEMO · ' : 'Scanned ' + scannedAt + ' · ') +
+        wsLabel + ' · ' +
+        rulesArr.length + ' rules · ' +
+        pluginsArr.length + ' plugins · ' +
+        skillsArr.length + ' skills · ' +
+        mcpArr.length + ' MCP servers' + carryStr;
+    }
+
     document.getElementById('doctor-total-tokens').textContent = fmtInt(a.estimatedTurn0Tokens);
     const rulesBudget = Number(a.rulesBudgetTokens) || 20000;
     const rulesTok = Number(a.alwaysOnRulesTokens) || 0;
@@ -1568,27 +1624,88 @@
     bar.className = 'signal-track-fill ' + (a.rulesOverBudget ? 'is-crit' : pct > 75 ? 'is-warn' : '');
 
     document.getElementById('doctor-breakdown-grid').innerHTML =
-      '<div class="doctor-mini-cell"><div class="metric-label-sm">Always-On Rules</div><div class="doctor-mini-val mono">' + fmtTokens(a.alwaysOnRulesTokens) + '</div></div>' +
-      '<div class="doctor-mini-cell"><div class="metric-label-sm">Skill Catalog</div><div class="doctor-mini-val mono">' + fmtTokens(a.skillCatalogTokens) + '</div></div>' +
-      '<div class="doctor-mini-cell"><div class="metric-label-sm">MCP Schemas</div><div class="doctor-mini-val mono">' + fmtTokens(a.mcpSchemaTokens) + '</div></div>';
+      '<div class="doctor-mini-cell"><div class="metric-label-sm">Always-On Rules (' + rulesArr.length + ')</div><div class="doctor-mini-val mono">' + fmtTokens(a.alwaysOnRulesTokens) + '</div></div>' +
+      '<div class="doctor-mini-cell"><div class="metric-label-sm">Skill Catalog (' + skillsArr.length + ')</div><div class="doctor-mini-val mono">' + fmtTokens(a.skillCatalogTokens) + '</div></div>' +
+      '<div class="doctor-mini-cell"><div class="metric-label-sm">MCP Schemas (' + mcpArr.length + ')</div><div class="doctor-mini-val mono">' + fmtTokens(a.mcpSchemaTokens) + '</div></div>';
+
+    const renderRem = function (r) {
+      if (typeof r === 'string') {
+        return '<div class="signal-item"><div class="signal-item-main"><span class="signal-sev-dot is-warn"></span><span>' + esc(r) + '</span></div></div>';
+      }
+      const sev = String(r.severity || 'MEDIUM').toUpperCase();
+      const dotCls = sev === 'HIGH' ? 'is-crit' : 'is-warn';
+      const reclaim = Number(r.reclaimableTurn0Tok) || 0;
+      const saveUSD = Number(r.savings30TurnProUsd) || 0;
+      const badgeParts = [];
+      if (reclaim > 0) badgeParts.push('-' + fmtTokens(reclaim) + ' tok');
+      if (saveUSD > 0) badgeParts.push(fmtUSD(saveUSD) + '/30t');
+      const badgeHTML = badgeParts.length > 0
+        ? '<span class="sub-meta-pill mono">' + esc(badgeParts.join(' · ')) + '</span>'
+        : '';
+      return (
+        '<div class="signal-item">' +
+          '<div class="signal-item-main">' +
+            '<span class="signal-sev-dot ' + dotCls + '"></span>' +
+            '<span><strong>[' + esc(sev) + '] ' + esc(r.title || 'Finding') + '</strong>' +
+            (r.action ? '<br><span class="muted-sm">' + esc(r.action) + '</span>' : '') +
+            '</span>' +
+          '</div>' +
+          badgeHTML +
+        '</div>'
+      );
+    };
 
     const remEl = document.getElementById('doctor-remediations');
     const rems = a.remediations || [];
-    remEl.innerHTML = rems.length === 0
-      ? '<div class="signal-item"><div class="signal-item-main"><span class="signal-sev-dot is-ok"></span><span>Static Turn-0 prompt overhead is within healthy budget.</span></div></div>'
-      : rems.slice(0, 4).map(function (r) {
-          const text = typeof r === 'string' ? r : (r.title ? r.title + ': ' + (r.action || r.detail || '') : JSON.stringify(r));
-          return '<div class="signal-item"><div class="signal-item-main"><span class="signal-sev-dot is-warn"></span><span>' + esc(text) + '</span></div></div>';
-        }).join('');
+    if (rems.length === 0) {
+      remEl.innerHTML = '<div class="signal-item"><div class="signal-item-main"><span class="signal-sev-dot is-ok"></span><span>Static Turn-0 prompt overhead is within healthy budget.</span></div></div>';
+    } else {
+      const topHTML = rems.slice(0, 6).map(renderRem).join('');
+      const extraHTML = rems.length > 6
+        ? '<details class="disclosure mt-12"><summary class="disclosure-summary compact-summary"><span class="subpanel-title">Show ' + (rems.length - 6) + ' more findings (' + rems.length + ' total)</span></summary><div class="signal-list mt-12">' +
+          rems.slice(6, 40).map(renderRem).join('') +
+          '</div></details>'
+        : '';
+      remEl.innerHTML = topHTML + extraHTML;
+    }
 
     const items = [];
-    (a.rules || []).forEach(function (r) { items.push({ kind: 'Rule', name: r.name || r.path, tokens: r.estimatedTokens }); });
-    (a.skills || []).forEach(function (s) { items.push({ kind: 'Skill', name: s.name || s.path, tokens: s.estimatedTokens }); });
-    (a.mcpServers || []).forEach(function (m) { items.push({ kind: 'MCP', name: m.name, tokens: m.estimatedTokens }); });
+    mcpArr.forEach(function (m) {
+      items.push({
+        kind: 'MCP',
+        name: (m.serverName || m.name || 'mcp') + ' (' + (m.toolCount || 0) + ' tools' + (m.largestToolName ? ', max: ' + m.largestToolName : '') + ')',
+        tokens: Number(m.eagerEstTokens) || 0,
+      });
+    });
+    rulesArr.forEach(function (r) {
+      items.push({
+        kind: 'Rule',
+        name: (r.displayPath || r.name || r.path || 'rule') + (r.scope ? ' [' + r.scope + ']' : ''),
+        tokens: Number(r.estimatedTokens) || 0,
+      });
+    });
+    pluginsArr.forEach(function (p) {
+      items.push({
+        kind: 'Plugin',
+        name: (p.name || p.manifestName || 'plugin') + ' (' + (p.skillCount || 0) + ' skills)',
+        tokens: Number(p.estimatedTokens) || 0,
+      });
+    });
+    skillsArr.forEach(function (s) {
+      const extra = s.isBloated ? ' · bloated (' + fmtTokens(s.onDemandTokens) + ' on-demand)' : '';
+      const src = s.pluginName || s.scope || '';
+      items.push({
+        kind: 'Skill',
+        name: (s.name || s.path || 'skill') + (src ? ' [' + src + ']' : '') + extra,
+        tokens: Number(s.catalogTokens) || 0,
+      });
+    });
+    items.sort(function (x, y) { return y.tokens - x.tokens; });
+
     document.getElementById('doctor-inventory-count').textContent = items.length + ' items';
     document.getElementById('doctor-inventory-body').innerHTML = items.length === 0
-      ? '<div class="muted-sm">No local rules, skills, or MCP schemas detected.</div>'
-      : items.slice(0, 30).map(function (it) {
+      ? '<div class="muted-sm">No local rules, plugins, skills, or MCP schemas detected.</div>'
+      : items.slice(0, 50).map(function (it) {
           return '<div class="inventory-row"><span><strong>' + esc(it.kind) + '</strong> · ' + esc(it.name) + '</span><span class="mono">' + fmtTokens(it.tokens) + ' tok</span></div>';
         }).join('');
   }
@@ -2002,7 +2119,7 @@
 
     const doctorRefreshBtn = document.getElementById('doctor-refresh-btn');
     if (doctorRefreshBtn) {
-      doctorRefreshBtn.addEventListener('click', fetchDiagnostics);
+      doctorRefreshBtn.addEventListener('click', rescanDoctor);
     }
 
     const budgetForm = document.getElementById('budget-form');
