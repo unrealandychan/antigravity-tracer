@@ -55,6 +55,15 @@ type cliArgs struct {
 	cliffWarnTokens  *int64
 	cliffWarnEnabled *bool
 	askEvery         *bool
+	tierID           string
+	rateInput        *float64
+	rateCache        *float64
+	rateOutput       *float64
+	rateLongInput    *float64
+	rateLongCache    *float64
+	rateLongOutput   *float64
+	currency         string
+	fromFile         string
 	reset            bool
 	parseErr         error
 	help             bool
@@ -147,6 +156,7 @@ func parseArgs(argv []string) cliArgs {
 		"audit":     true,
 		"pr":        true,
 		"budget":    true,
+		"pricing":   true,
 		"widget":    true,
 		"mcp":       true,
 		"hook":      true,
@@ -170,7 +180,7 @@ func parseArgs(argv []string) cliArgs {
 	for i := startIdx; i < len(argv); i++ {
 		rawArg := argv[i]
 		if !strings.HasPrefix(rawArg, "-") {
-			if out.subAction == "" && out.command == "budget" {
+			if out.subAction == "" && (out.command == "budget" || out.command == "pricing") {
 				if rawArg == "status" || rawArg == "set" || rawArg == "reset" {
 					out.subAction = rawArg
 				}
@@ -312,6 +322,90 @@ func parseArgs(argv []string) cliArgs {
 		case "--ask-every":
 			t := true
 			out.askEvery = &t
+		case "--tier":
+			if v, ok := nextVal(); ok {
+				out.tierID = strings.ToLower(strings.TrimSpace(v))
+			} else {
+				out.parseErr = fmt.Errorf("missing value for --tier")
+			}
+		case "--input":
+			if v, ok := nextVal(); ok {
+				f, err := strconv.ParseFloat(v, 64)
+				if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || f < 0 {
+					out.parseErr = fmt.Errorf("invalid --input value %q: must be a non-negative number", v)
+				} else {
+					out.rateInput = &f
+				}
+			} else {
+				out.parseErr = fmt.Errorf("missing value for --input")
+			}
+		case "--cache":
+			if v, ok := nextVal(); ok {
+				f, err := strconv.ParseFloat(v, 64)
+				if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || f < 0 {
+					out.parseErr = fmt.Errorf("invalid --cache value %q: must be a non-negative number", v)
+				} else {
+					out.rateCache = &f
+				}
+			} else {
+				out.parseErr = fmt.Errorf("missing value for --cache")
+			}
+		case "--output":
+			if v, ok := nextVal(); ok {
+				f, err := strconv.ParseFloat(v, 64)
+				if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || f < 0 {
+					out.parseErr = fmt.Errorf("invalid --output value %q: must be a non-negative number", v)
+				} else {
+					out.rateOutput = &f
+				}
+			} else {
+				out.parseErr = fmt.Errorf("missing value for --output")
+			}
+		case "--long-input":
+			if v, ok := nextVal(); ok {
+				f, err := strconv.ParseFloat(v, 64)
+				if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || f < 0 {
+					out.parseErr = fmt.Errorf("invalid --long-input value %q: must be a non-negative number", v)
+				} else {
+					out.rateLongInput = &f
+				}
+			} else {
+				out.parseErr = fmt.Errorf("missing value for --long-input")
+			}
+		case "--long-cache":
+			if v, ok := nextVal(); ok {
+				f, err := strconv.ParseFloat(v, 64)
+				if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || f < 0 {
+					out.parseErr = fmt.Errorf("invalid --long-cache value %q: must be a non-negative number", v)
+				} else {
+					out.rateLongCache = &f
+				}
+			} else {
+				out.parseErr = fmt.Errorf("missing value for --long-cache")
+			}
+		case "--long-output":
+			if v, ok := nextVal(); ok {
+				f, err := strconv.ParseFloat(v, 64)
+				if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || f < 0 {
+					out.parseErr = fmt.Errorf("invalid --long-output value %q: must be a non-negative number", v)
+				} else {
+					out.rateLongOutput = &f
+				}
+			} else {
+				out.parseErr = fmt.Errorf("missing value for --long-output")
+			}
+		case "--currency":
+			if v, ok := nextVal(); ok {
+				out.currency = strings.ToUpper(strings.TrimSpace(v))
+			} else {
+				out.parseErr = fmt.Errorf("missing value for --currency")
+			}
+		case "--from-file":
+			if v, ok := nextVal(); ok {
+				out.fromFile = v
+			} else {
+				out.parseErr = fmt.Errorf("missing value for --from-file")
+			}
 		case "--reset":
 			out.reset = true
 		case "-v", "--version":
@@ -337,6 +431,7 @@ Usage:
   tracer audit [options]           Audit static Turn-0 context tax across rules, plugins, skills & MCP
   tracer pr [options]              Print Git branch spend attribution and PR summary (--markdown)
   tracer budget [status|set|reset] Manage local session USD cap and >200K cliff warnings
+  tracer pricing [status|set|reset] View, update, or reset local model pricing rates (pricing.json)
   tracer widget [options]          Render self-contained inline <agent-embed> cost receipt HTML
   tracer export [options]          Export sanitized local report (markdown | csv | json)
   tracer compare [options]         Compare Session A against its Cohort Median or Session B
@@ -704,6 +799,41 @@ func renderBudgetCLI(cfg models.BudgetConfig, wm *models.SessionWatermark) strin
 	return strings.Join(lines, "\n")
 }
 
+func renderPricingCLI(cfg pricing.Config, cfgPath string) string {
+	mode := "default (Gemini 4.0-era reference rates)"
+	if cfg.HasOverrides {
+		mode = fmt.Sprintf("custom overrides (%s)", cfgPath)
+	}
+	lines := []string{
+		fmt.Sprintf("%s  [%s]", cBold("Antigravity Tracer — Local Pricing Rate Card"), cfg.Currency),
+		fmt.Sprintf("Source            : %s", mode),
+		strings.Repeat("─", 88),
+		fmt.Sprintf("%-18s %-34s %7s %7s %7s  %s", "TIER ID", "LABEL", "IN/1M", "CCH/1M", "OUT/1M", ">200K"),
+		strings.Repeat("─", 88),
+	}
+	for _, id := range pricing.OrderedTierIDs() {
+		t, ok := cfg.Tiers[id]
+		if !ok {
+			continue
+		}
+		longStr := "flat"
+		if pricing.TierHasLongContextSurcharge(t) {
+			longStr = fmt.Sprintf("$%.2f/$%.2f/$%.2f", t.LongInputPer1M, t.LongCacheReadPer1M, t.LongOutputPer1M)
+		}
+		label := t.Label
+		if r := []rune(label); len(r) > 34 {
+			label = string(r[:33]) + "…"
+		}
+		lines = append(lines, fmt.Sprintf("%-18s %-34s $%6.2f $%6.3f $%6.2f  %s",
+			id, label, t.InputPer1M, t.CacheReadPer1M, t.OutputPer1M, longStr))
+	}
+	lines = append(lines,
+		strings.Repeat("─", 88),
+		cDim("Update: tracer pricing set --tier <id> --input <N> --cache <N> --output <N>  |  Reset: tracer pricing reset"),
+	)
+	return strings.Join(lines, "\n")
+}
+
 func minInt(a, b int) int {
 	if a < b {
 		return a
@@ -1013,6 +1143,101 @@ func main() {
 			printJSON(map[string]any{"config": cfg, "activeSession": activeWM})
 		} else {
 			fmt.Println(renderBudgetCLI(cfg, activeWM))
+		}
+		return
+	}
+
+	if args.command == "pricing" {
+		hasRateFlag := args.rateInput != nil || args.rateCache != nil || args.rateOutput != nil ||
+			args.rateLongInput != nil || args.rateLongCache != nil || args.rateLongOutput != nil ||
+			args.currency != "" || args.fromFile != ""
+		action := args.subAction
+		if action == "" {
+			if args.reset {
+				action = "reset"
+			} else if hasRateFlag {
+				action = "set"
+			} else {
+				action = "status"
+			}
+		}
+		var cfg pricing.Config
+		var err error
+		switch action {
+		case "reset":
+			cfg, err = pricing.SaveConfig(dataDir, pricing.SavePayload{Reset: true})
+		case "set":
+			if args.fromFile != "" {
+				raw, rerr := os.ReadFile(args.fromFile)
+				if rerr != nil {
+					fmt.Fprintf(os.Stderr, "failed to read --from-file %q: %v\n", args.fromFile, rerr)
+					os.Exit(1)
+				}
+				var payload pricing.SavePayload
+				if uerr := json.Unmarshal(raw, &payload); uerr != nil {
+					fmt.Fprintf(os.Stderr, "invalid pricing JSON in %q: %v\n", args.fromFile, uerr)
+					os.Exit(1)
+				}
+				cfg, err = pricing.SaveConfig(dataDir, payload)
+			} else {
+				payload := pricing.SavePayload{
+					Currency: args.currency,
+					Tiers:    map[string]map[string]*float64{},
+				}
+				if args.tierID != "" {
+					validTiers := pricing.DefaultTiers()
+					tierKey := args.tierID
+					if tierKey == "balanced-medium" {
+						tierKey = "gemini-4-hydrogen"
+					}
+					if _, ok := validTiers[tierKey]; !ok {
+						fmt.Fprintf(os.Stderr, "unknown --tier %q (valid: %s)\n", args.tierID, strings.Join(pricing.OrderedTierIDs(), ", "))
+						os.Exit(1)
+					}
+					ov := map[string]*float64{}
+					if args.rateInput != nil {
+						ov["inputPer1M"] = args.rateInput
+					}
+					if args.rateCache != nil {
+						ov["cacheReadPer1M"] = args.rateCache
+					}
+					if args.rateOutput != nil {
+						ov["outputPer1M"] = args.rateOutput
+					}
+					if args.rateLongInput != nil {
+						ov["longInputPer1M"] = args.rateLongInput
+					}
+					if args.rateLongCache != nil {
+						ov["longCacheReadPer1M"] = args.rateLongCache
+					}
+					if args.rateLongOutput != nil {
+						ov["longOutputPer1M"] = args.rateLongOutput
+					}
+					if len(ov) == 0 && args.currency == "" {
+						fmt.Fprintln(os.Stderr, "provide at least one rate flag (--input, --cache, --output, --long-input, --long-cache, --long-output) or --currency")
+						os.Exit(1)
+					}
+					payload.Tiers[tierKey] = ov
+				} else if args.currency == "" {
+					fmt.Fprintln(os.Stderr, "pricing set requires --tier <tierId> (or --from-file <path.json> or --currency <code>)")
+					os.Exit(1)
+				}
+				cfg, err = pricing.SaveConfig(dataDir, payload)
+			}
+		default:
+			cfg = pricing.LoadConfig(dataDir)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err.Error())
+			os.Exit(1)
+		}
+		if args.jsonOut {
+			printJSON(map[string]any{
+				"configPath": filepath.Join(dataDir, "pricing.json"),
+				"config":     cfg,
+			})
+		} else {
+			fmt.Println(renderPricingCLI(cfg, filepath.Join(dataDir, "pricing.json")))
 		}
 		return
 	}

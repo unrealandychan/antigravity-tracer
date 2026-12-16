@@ -65,7 +65,7 @@ http://127.0.0.1:18970/?demo=true
 ### Views
 - **Live Session** (`/`): Sticky Schiphol-Yellow **Signal Band** (Clearance status, `Parent + Subagents = Total` reconciliation equation, 200K Cliff Fill, Warm Cache & Errors), Turn-by-Turn Context & Cache Profile SVG, clickable **Agent Reconciliation Gate** (inspect Parent or any Subagent in place), Measured Tokens by Model, Estimated Context Breakdown & Waste Signals, Tools & Reliability, and collapsible Verifiable Turn Ledger.
 - **Local History** (`/history`): `7D | 30D | All Indexed` window toggle, reconciled summary Signal Band, Daily Spend & Cache Trend chart, clickable Indexed Local Sessions table, and Workspaces / Model Tier mix.
-- **Rate Card & Doctor** (`/diagnostics`): Editable local pricing rate card (official 10% Gemini 2.5 cache-read defaults, `GET/POST /api/pricing`, `POST /api/pricing/reset`), Turn-0 Context Tax Doctor (`/api/audit`), local session budget guardrail (`/api/budget`), and privacy/accuracy verification card.
+- **Rate Card & Doctor** (`/diagnostics`): Editable local Gemini 4.0–era 9-tier pricing rate card (`GET/POST /api/pricing`, `POST /api/pricing/reset`, `tracer pricing`, `/tracer-pricing` skill), Turn-0 Context Tax Doctor (`/api/audit`), local session budget guardrail (`/api/budget`), and privacy/accuracy verification card.
 - **Compact Sidebar HUD** (`/hud`): Zero-overflow ~300px live sidebar widget for Antigravity Sidecar or narrow panes.
 
 ---
@@ -82,6 +82,7 @@ http://127.0.0.1:18970/?demo=true
 | `tracer audit [--cwd <dir>]` | Audit static Turn-0 prompt context tax (rules, plugins, skills, MCP schemas) |
 | `tracer pr [--branch <name>] [--markdown]` | Git branch spend attribution and PR-ready Markdown receipt |
 | `tracer budget [status\|set\|reset]` | Configure optional local session USD cap (`--max-usd`) and >200K cliff warning |
+| `tracer pricing [status\|set\|reset]` | View, update (`--tier`, `--input`, `--cache`, `--output`, `--from-file`), or reset local model pricing rates |
 | `tracer widget [-o <file.html>]` | Render self-contained inline `<agent-embed>` cost receipt widget |
 | `tracer export -f markdown\|csv\|json` | Export sanitized local report (`--scope session\|account`, `-o <file>`) |
 | `tracer compare [-b cohort\|<id>]` | Compare a session fairly against its complexity cohort median or Session B |
@@ -111,7 +112,7 @@ The plugin ships ready-to-use manifests:
 - `sidecars/tracer/sidecar.json` — Registers **Tracer HUD** (`/hud` sidebar) and **Tracer Console** (`/` aux pane)
 - `mcp_config.json` — Registers the local stdio MCP server (`tracer://session/hud`, `tracer://overall/7d`, `tracer://waterfall/current`, `tracer://audit/context-tax`)
 - `hooks.json` — Local lifecycle hooks for workspace/branch attribution and optional budget/cliff warnings
-- `skills/tracer/SKILL.md` & `agents/tracer-auditor.md` — Read-only local telemetry skill and Flash-tier auditor agent
+- `skills/tracer/SKILL.md`, `skills/tracer-pricing/SKILL.md` & `agents/tracer-auditor.md` — Local telemetry skill, pricing rate-card updater skill (`/tracer-pricing`), and Flash-tier auditor agent
 
 ---
 
