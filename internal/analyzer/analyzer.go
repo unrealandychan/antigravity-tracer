@@ -35,8 +35,7 @@ var (
 	completedAtRe  = regexp.MustCompile(`Completed At:\s*([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+(?:Z|[+-][0-9]{2}:?[0-9]{2}))`)
 	subagentIDRe   = regexp.MustCompile(`(?i)"(?:conversationId|conversation_id)"\s*:\s*"([0-9a-f-]{36})"`)
 	subagentURIRe  = regexp.MustCompile(`(?i)"(?:logAbsoluteUri|log_absolute_uri)"\s*:\s*"(file://[^"]+)"`)
-	spawnEscapedRe = regexp.MustCompile(`(?i)"Created the following subagent:\\n\{\\n\s*\\"conversationId\\":\s*\\"([0-9a-f-]{36})\\"`)
-	spawnLineIDRe  = regexp.MustCompile(`(?i)(?:conversationId|conversation_id)\\?":\s*\\?"([0-9a-f-]{36})\\?"`)
+	spawnEscapedRe = regexp.MustCompile(`(?i)"Created the following subagent:\\n\{\\n\s*\\"conversationId\\":\s*\\?"([0-9a-f-]{36})\\?"`)
 	swarmNameRe    = regexp.MustCompile(`(?i)"name"\s*:\s*"([^"]+)"`)
 	swarmModelRe   = regexp.MustCompile(`(?i)"model"\s*:\s*"([^"]+)"`)
 	modelSettingRe = regexp.MustCompile(`(?i)changed setting ` + "`Model Selection`" + ` from [^\n]+? to ([^\n.]+)\.`)
@@ -434,6 +433,26 @@ func parseSubagentReference(resultContent string) (*string, *string) {
 		}
 	}
 	return childID, childPath
+}
+
+func parseAllSubagentIDs(resultContent string) []string {
+	if resultContent == "" || (!strings.Contains(resultContent, "conversationId") && !strings.Contains(resultContent, "conversation_id")) {
+		return nil
+	}
+	matches := subagentIDRe.FindAllStringSubmatch(resultContent, -1)
+	if len(matches) == 0 {
+		return nil
+	}
+	seen := make(map[string]struct{}, len(matches))
+	out := make([]string, 0, len(matches))
+	for _, m := range matches {
+		id := m[1]
+		if _, exists := seen[id]; !exists {
+			seen[id] = struct{}{}
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 type rawToolCall struct {

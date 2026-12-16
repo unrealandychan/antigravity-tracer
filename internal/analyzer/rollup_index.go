@@ -24,7 +24,7 @@ import (
 	"github.com/unrealandychan/antigravity-tracer/internal/pricing"
 )
 
-const rollupIndexVersion = 6
+const rollupIndexVersion = 7
 
 var (
 	gitCheckoutBranchRe = regexp.MustCompile(`(?m)\bgit\s+(?:checkout\s+-[bB]|switch\s+-[cC])\s+['"]?([A-Za-z0-9._/@-]+)['"]?`)
@@ -72,6 +72,7 @@ type PendingToolCall struct {
 	MCPServer      string `json:"m,omitempty"`
 	RangeKey       string `json:"rk,omitempty"`
 	IsDupRead      bool   `json:"dr,omitempty"`
+	IsSpawnTool    bool   `json:"sp,omitempty"`
 	SkillName      string `json:"sn,omitempty"`
 	SkillScope     string `json:"ss,omitempty"`
 	IsEntrySkillMd bool   `json:"se,omitempty"`
@@ -340,20 +341,17 @@ func applyLineToRecord(rec *SessionSummaryRecord, line []byte, loc *time.Locatio
 	if len(trimmed) == 0 {
 		return
 	}
-	lineStr := string(trimmed)
-	if strings.Contains(lineStr, "Created the following subagent") || strings.Contains(lineStr, `"invoke_subagent"`) || strings.Contains(lineStr, "conversationId") || strings.Contains(lineStr, "conversation_id") {
-		for _, m := range spawnEscapedRe.FindAllStringSubmatch(lineStr, -1) {
-			addSpawnedChildID(rec, m[1])
-		}
-		for _, m := range spawnLineIDRe.FindAllStringSubmatch(lineStr, -1) {
-			if m[1] != rec.ConversationID {
-				addSpawnedChildID(rec, m[1])
-			}
-		}
-	}
 
 	var step rawStep
 	if json.Unmarshal(trimmed, &step) != nil {
+		// Truncated-line fallback: only extract explicit invoke_subagent creation payloads.
+		if bytes.Contains(trimmed, []byte("Created the following subagent")) {
+			for _, m := range spawnEscapedRe.FindAllStringSubmatch(string(trimmed), -1) {
+				if m[1] != rec.ConversationID {
+					addSpawnedChildID(rec, m[1])
+				}
+			}
+		}
 		return
 	}
 
@@ -682,9 +680,10 @@ func applyLineToRecord(rec *SessionSummaryRecord, line []byte, loc *time.Locatio
 			}
 
 			pt := PendingToolCall{
-				Name:      tName,
-				Category:  tc.Category,
-				MCPServer: mcpSrv,
+				Name:        tName,
+				Category:    tc.Category,
+				MCPServer:   mcpSrv,
+				IsSpawnTool: call.Name == "invoke_subagent" || (call.Name == "swarm" && strings.EqualFold(strArgs["action"], "add")),
 			}
 			if cleanPath := strArgs["Path"]; cleanPath != "" {
 				normPath := filepath.Clean(cleanPath)
@@ -737,6 +736,9 @@ func applyLineToRecord(rec *SessionSummaryRecord, line []byte, loc *time.Locatio
 			}
 			rec.Tail.PendingTools = append(rec.Tail.PendingTools, pt)
 		}
+
+	case "SYSTEM_MESSAGE":
+		// System / board messages do not consume pending tool calls.
 
 	case "ERROR_MESSAGE":
 		rec.ToolErrors++
@@ -805,8 +807,12 @@ func applyLineToRecord(rec *SessionSummaryRecord, line []byte, loc *time.Locatio
 					break
 				}
 			}
-			if childID, _ := parseSubagentReference(step.Content); childID != nil {
-				addSpawnedChildID(rec, *childID)
+			if pt.IsSpawnTool {
+				for _, childID := range parseAllSubagentIDs(step.Content) {
+					if childID != rec.ConversationID {
+						addSpawnedChildID(rec, childID)
+					}
+				}
 			}
 			if rec.BranchSource != "hook" {
 				if br := extractTranscriptGitBranch(step.Content); br != "" {

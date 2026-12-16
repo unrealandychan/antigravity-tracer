@@ -99,7 +99,7 @@ func TestPricingModernModelsAndConfidence(t *testing.T) {
 	if !proLong.IsLongContext || !proLong.HasLongContextSurcharge {
 		t.Fatalf("expected pro >200K turn to have long-context surcharge: %+v", proLong)
 	}
-	wantProLong := pricing.RoundUSD((50_000.0/1e6)*2.5 + (200_000.0/1e6)*0.625 + (2_000.0/1e6)*15.0)
+	wantProLong := pricing.RoundUSD((50_000.0/1e6)*2.5 + (200_000.0/1e6)*0.25 + (2_000.0/1e6)*15.0)
 	if math.Abs(proLong.ActualCostUSD-wantProLong) > 1e-6 {
 		t.Fatalf("pro >200K cost = %.6f, want %.6f", proLong.ActualCostUSD, wantProLong)
 	}
@@ -275,6 +275,94 @@ func TestAnalyzerAccuracyCheckpointSwarmWarmCacheAndParity(t *testing.T) {
 	}
 	if pulse.Summary.PricingConfidence != "exact" {
 		t.Fatalf("expected exact pricing confidence across pro/flash-medium/neon-high, got %q", pulse.Summary.PricingConfidence)
+	}
+}
+
+func TestNonSpawnConversationIDMentionsNeverCreateChildLinksOrCycles(t *testing.T) {
+	tmpBrain := t.TempDir()
+	tmpData := t.TempDir()
+	t.Setenv("TRACER_BRAIN_DIRS", tmpBrain)
+	t.Setenv("TRACER_DATA_DIR", tmpData)
+
+	parentID := "aaaa1111-1111-1111-1111-111111111111"
+	workerID := "bbbb2222-2222-2222-2222-222222222222"
+	otherID := "cccc3333-3333-3333-3333-333333333333"
+
+	parentPath := filepath.Join(tmpBrain, parentID, ".system_generated", "logs", "transcript_full.jsonl")
+	workerPath := filepath.Join(tmpBrain, workerID, ".system_generated", "logs", "transcript_full.jsonl")
+	otherPath := filepath.Join(tmpBrain, otherID, ".system_generated", "logs", "transcript_full.jsonl")
+
+	// Parent legitimately spawns workerID via swarm{action:"add"}.
+	parentJSONL := strings.Join([]string{
+		makeTranscriptStep(map[string]any{
+			"step_index": 0, "type": "USER_INPUT", "created_at": "2026-12-16T10:00:00Z",
+			"content": fmt.Sprintf("Inspect session {\"conversation_id\": \"%s\"} without spawning it", otherID),
+		}),
+		makeTranscriptStep(map[string]any{
+			"step_index": 1, "type": "PLANNER_RESPONSE", "created_at": "2026-12-16T10:00:01Z",
+			"model": "gemini-4-neon-high", "input_tokens": 10_000, "cache_read_tokens": 0, "output_tokens": 500,
+			"tool_calls": []map[string]any{
+				{"name": "swarm", "args": map[string]any{"action": "add", "name": "worker", "model": "gemini-3.8-flash-high"}},
+				{"name": "run_command", "args": map[string]any{"CommandLine": "tracer status --json"}},
+			},
+		}),
+		makeTranscriptStep(map[string]any{
+			"step_index": 2, "type": "GENERIC", "status": "DONE", "created_at": "2026-12-16T10:00:02Z",
+			"content": fmt.Sprintf("{\"name\":\"worker\",\"conversation_id\":\"%s\"}", workerID),
+		}),
+		// run_command output mentions otherID — must NOT link otherID as a child!
+		makeTranscriptStep(map[string]any{
+			"step_index": 3, "type": "GENERIC", "status": "DONE", "created_at": "2026-12-16T10:00:03Z",
+			"content": fmt.Sprintf("{\"conversationId\":\"%s\",\"conversation_id\":\"%s\"}", otherID, otherID),
+		}),
+	}, "")
+	mustWriteFile(t, parentPath, parentJSONL)
+
+	// Worker runs a command that mentions parentID — previously caused a 2-cycle (parent <-> worker) and double-counted allSessions!
+	workerJSONL := strings.Join([]string{
+		makeTranscriptStep(map[string]any{
+			"step_index": 0, "type": "SYSTEM_MESSAGE", "created_at": "2026-12-16T10:00:02Z", "content": "Assigned task",
+		}),
+		makeTranscriptStep(map[string]any{
+			"step_index": 1, "type": "PLANNER_RESPONSE", "created_at": "2026-12-16T10:00:03Z",
+			"model": "gemini-3.8-flash-high", "input_tokens": 20_000, "cache_read_tokens": 10_000, "output_tokens": 1_000,
+			"tool_calls": []map[string]any{
+				{"name": "run_command", "args": map[string]any{"CommandLine": "cat status.json"}},
+			},
+		}),
+		makeTranscriptStep(map[string]any{
+			"step_index": 2, "type": "GENERIC", "status": "DONE", "created_at": "2026-12-16T10:00:04Z",
+			"content": fmt.Sprintf("{\"conversation_id\":\"%s\"}", parentID),
+		}),
+	}, "")
+	mustWriteFile(t, workerPath, workerJSONL)
+
+	// Unrelated root session otherID.
+	otherJSONL := strings.Join([]string{
+		makeTranscriptStep(map[string]any{
+			"step_index": 0, "type": "USER_INPUT", "created_at": "2026-12-16T10:01:00Z", "content": "Standalone root session",
+		}),
+		makeTranscriptStep(map[string]any{
+			"step_index": 1, "type": "PLANNER_RESPONSE", "created_at": "2026-12-16T10:01:01Z",
+			"model": "gemini-3.8-flash-medium", "input_tokens": 5_000, "cache_read_tokens": 0, "output_tokens": 400,
+		}),
+	}, "")
+	mustWriteFile(t, otherPath, otherJSONL)
+
+	finops := analyzer.GetAccountFinops(analyzer.AccountOptions{
+		DataDir:           tmpData,
+		Window:            "all",
+		AllowDemoFallback: false,
+	})
+	if finops.RootSessionCount != 2 || finops.SubagentSessionCount != 1 {
+		t.Fatalf("expected 2 roots + 1 subagent (no cycle, no false child link), got %d roots + %d subs", finops.RootSessionCount, finops.SubagentSessionCount)
+	}
+	var sumSessions float64
+	for _, s := range finops.AllSessions {
+		sumSessions += s.ActualCostUSD
+	}
+	if math.Abs(pricing.RoundUSD(sumSessions)-finops.ActiveWindow.ActualCostUSD) > 1e-6 {
+		t.Fatalf("sum(allSessions)=%.6f != activeWindow=%.6f (cycle or double-count detected)", sumSessions, finops.ActiveWindow.ActualCostUSD)
 	}
 }
 

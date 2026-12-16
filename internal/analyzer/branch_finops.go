@@ -239,6 +239,7 @@ func GetBranchFinops(opts BranchOptions) models.BranchFinops {
 			}
 		}
 		collectTree(id, true)
+		treeSurTurns = countSurchargeTurns(treeCombMat, &pCfg)
 
 		cPriced := pricing.PriceTokenBuckets(treeCombMat, &pCfg)
 		if strings.TrimSpace(rootRec.GitBranch) == "" {
