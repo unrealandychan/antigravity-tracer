@@ -370,6 +370,12 @@ func OpenBrowserURL(targetURL string) {
 	}
 	cmd := exec.Command(opener, targetURL)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if devNull, err := os.OpenFile(os.DevNull, os.O_RDWR, 0); err == nil {
+		cmd.Stdin = devNull
+		cmd.Stdout = devNull
+		cmd.Stderr = devNull
+		defer func() { _ = devNull.Close() }()
+	}
 	_ = cmd.Start()
 	if cmd.Process != nil {
 		_ = cmd.Process.Release()

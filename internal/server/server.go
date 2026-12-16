@@ -28,6 +28,7 @@ import (
 	"github.com/unrealandychan/antigravity-tracer/internal/exporter"
 	"github.com/unrealandychan/antigravity-tracer/internal/guard"
 	"github.com/unrealandychan/antigravity-tracer/internal/insights"
+	"github.com/unrealandychan/antigravity-tracer/internal/lifecycle"
 	"github.com/unrealandychan/antigravity-tracer/internal/meta"
 	"github.com/unrealandychan/antigravity-tracer/internal/models"
 	"github.com/unrealandychan/antigravity-tracer/internal/pricing"
@@ -641,6 +642,32 @@ func NewHandler(dataDir string, isSidecar bool, sidecarToken string, boundPortFn
 				clear(overallCache)
 				overallMu.Unlock()
 				writeJSON(w, http.StatusOK, saved)
+				return
+			}
+
+		case "/api/open":
+			if r.Method == http.MethodPost {
+				var body struct {
+					Path string `json:"path"`
+				}
+				_ = readJSONBody(r, &body, 8*1024)
+				safePath := strings.TrimSpace(body.Path)
+				if safePath == "" || !strings.HasPrefix(safePath, "/") || strings.HasPrefix(safePath, "//") {
+					safePath = "/"
+				}
+				started, err := lifecycle.EnsureDashboardRunning(lifecycle.EnsureOptions{DataDir: dataDir})
+				if err != nil {
+					writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
+					return
+				}
+				targetURL := started.URL + safePath
+				lifecycle.OpenBrowserURL(targetURL)
+				writeJSON(w, http.StatusOK, map[string]any{
+					"ok":     true,
+					"url":    targetURL,
+					"port":   started.Port,
+					"reused": started.Reused,
+				})
 				return
 			}
 

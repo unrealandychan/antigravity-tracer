@@ -1973,6 +1973,33 @@
       });
     }
 
+    const hudOpenBtn = document.getElementById('hud-open-full');
+    if (hudOpenBtn) {
+      hudOpenBtn.addEventListener('click', async function (e) {
+        const inSidecar = window.location.protocol === 'plugin:' || Boolean(window.sidecar);
+        if (!inSidecar) return;
+        e.preventDefault();
+        const labelSpan = hudOpenBtn.querySelector('span');
+        const origText = labelSpan ? labelSpan.textContent : 'Open Full Console';
+        const targetPath = hudOpenBtn.getAttribute('href') || '/';
+        if (labelSpan) labelSpan.textContent = 'Opening…';
+        try {
+          const res = await apiFetch('/api/open', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ path: targetPath }),
+          });
+          if (!res.ok) throw new Error('open failed');
+          if (labelSpan) labelSpan.textContent = 'Opened in Browser';
+        } catch (_) {
+          if (labelSpan) labelSpan.textContent = 'Run: tracer open';
+        }
+        setTimeout(function () {
+          if (labelSpan) labelSpan.textContent = origText;
+        }, 2000);
+      });
+    }
+
     const doctorRefreshBtn = document.getElementById('doctor-refresh-btn');
     if (doctorRefreshBtn) {
       doctorRefreshBtn.addEventListener('click', fetchDiagnostics);
