@@ -459,6 +459,14 @@
               </div>
               <span id="waste-total-badge" class="panel-badge is-warn mono" data-tip="avoidable_waste">Waste $0.000</span>
             </div>
+            <div id="compact-readiness-banner" class="readiness-banner is-ok" data-tip="compact_readiness">
+              <div class="readiness-head">
+                <span id="compact-readiness-pill" class="readiness-pill is-ok">CLEAN — Low Context Pressure</span>
+                <span id="compact-readiness-meta" class="readiness-meta mono">0 tok · —</span>
+              </div>
+              <div id="compact-readiness-desc" class="readiness-desc">Context fill has ample headroom; keep reads scoped to stay clean.</div>
+              <div id="compact-readiness-tip" class="readiness-tip">Tip: Keep prefix stable mid-burst; prefer StartLine/EndLine reads and isolate noisy exploration in subagents.</div>
+            </div>
             <div id="context-bar-strip" class="stacked-strip" aria-hidden="true"></div>
             <div id="context-categories-list" class="category-list"></div>
 
@@ -762,6 +770,14 @@
               <div class="form-row">
                 <label for="budget-cliff-tokens" class="field-label">Cliff Alert Threshold (tokens)</label>
                 <input id="budget-cliff-tokens" type="number" step="5000" min="50000" max="200000" class="control-input mono" placeholder="180000">
+              </div>
+              <label class="checkbox-row">
+                <input id="budget-bloat-enabled" type="checkbox">
+                <span>Warn before unbounded reads of large files (without StartLine/EndLine)</span>
+              </label>
+              <div class="form-row">
+                <label for="budget-large-file-kb" class="field-label">Large file threshold (KB)</label>
+                <input id="budget-large-file-kb" type="number" step="5" min="10" max="2000" class="control-input mono" placeholder="40">
               </div>
               <div class="form-actions">
                 <button id="budget-save-btn" type="submit" class="btn-primary">Save Guardrail</button>

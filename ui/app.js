@@ -199,8 +199,8 @@
     },
     budget_guardrail: {
       title: 'Local Session Budget Guardrail',
-      what: 'Opt-in local threshold alerts for maximum session USD spend and pre-cliff token warnings.',
-      why: 'Why it matters: Gives early warning during long autonomous runs without sending data anywhere.',
+      what: 'Opt-in local alerts for maximum session USD spend, pre-cliff token warnings (plus cold-cache /compact hints), and unbounded large-file reads.',
+      why: 'Why it matters: Prevents runaway spend and context bloat at ingestion time while keeping every check 100% local.',
     },
     privacy_verification: {
       title: 'Local Privacy & Math Transparency',
@@ -241,6 +241,11 @@
       title: 'Cross-Session Skill & Workflow Adoption',
       what: 'Aggregated skill reads and slash workflow counts across indexed sessions in the selected window.',
       why: 'Why it matters: Shows which skills deliver repeated value and which bloated skills warrant trimming.',
+    },
+    compact_readiness: {
+      title: 'Context Cleaning & /compact Readiness',
+      what: 'Deterministic guidance computed from active context size, idle time since the last transcript write, and warm prefix cache hit rate.',
+      why: 'Why it matters: Compacting mid-burst breaks a warm 95% prefix cache, while compacting after a 5+ min idle gap clears bloat for free.',
     },
   };
 
@@ -1387,8 +1392,93 @@
     }
   }
 
+  // ==================== CONTEXT CLEANING READINESS ====================
+  function computeCompactReadiness(p) {
+    const s = (p && p.summary) || {};
+    const latestCtx = Number(s.latestContextTokens) || 0;
+    const warmRate = s.warmCacheHitRate != null ? Number(s.warmCacheHitRate) : Number(s.overallCacheHitRate || 0);
+    const hasWarmRate = s.warmCacheHitRate != null || s.overallCacheHitRate != null;
+    const serverMs = Number(p && p.serverTimeMs) || state.lastServerTimeMs || Date.now();
+    const mtimeMs = Number(p && p.transcriptMtimeMs) || 0;
+    const idleMs = mtimeMs > 0 && serverMs >= mtimeMs ? (serverMs - mtimeMs) : 0;
+    const idleMin = Math.floor(idleMs / 60000);
+
+    let level = 'is-ok';
+    let label = 'CLEAN — Low Context Pressure';
+    let desc = 'Context fill (' + fmtTokens(latestCtx) + ') has ample headroom; keep reads scoped to stay clean.';
+
+    if (latestCtx >= 170000) {
+      level = latestCtx >= 190000 ? 'is-crit' : 'is-warn';
+      label = 'ROT RISK — Run /compact';
+      desc = 'Context is near/above 200K (' + fmtTokens(latestCtx) + '); compact at the next milestone to preserve reasoning accuracy.';
+    } else if (latestCtx >= 120000 && idleMs >= 300000) {
+      level = 'is-info';
+      label = 'FREE /compact WINDOW (Cache Cold)';
+      desc = 'Prefix cache already expired during ' + idleMin + 'm idle time; running /compact now clears bloat with zero extra cache-miss penalty.';
+    } else if (latestCtx >= 100000 && warmRate >= 80) {
+      level = 'is-ok';
+      label = 'CACHE WARM — Keep Running';
+      desc = 'Avoid mid-burst compaction while prefix cache is saving ~95% (' + warmRate.toFixed(1) + '% warm); wait for a milestone or idle gap.';
+    }
+
+    // Concise 1-line cache-safe hygiene tip grounded in live session data
+    const wl = (p && p.wasteLedger) || {};
+    const dupReads = Array.isArray(p && p.duplicateReads) ? p.duplicateReads : [];
+    const exactDups = dupReads
+      .filter(function (d) { return (Number(d.exactRepeats) || 0) > 0; })
+      .sort(function (a, b) { return (Number(b.wastedTokens) || 0) - (Number(a.wastedTokens) || 0); });
+    const tools = Array.isArray(p && p.toolBreakdown) ? p.toolBreakdown.slice() : [];
+    tools.sort(function (a, b) { return (Number(b.carryCostUsd) || 0) - (Number(a.carryCostUsd) || 0) || (Number(b.totalOutputBytes) || 0) - (Number(a.totalOutputBytes) || 0); });
+    const topTool = tools.length > 0 ? tools[0] : null;
+    const skills = Array.isArray(p && p.skillInsights && p.skillInsights.skills) ? p.skillInsights.skills : [];
+    const bloatedSkill = skills
+      .filter(function (sk) { return Boolean(sk.isBloated); })
+      .sort(function (a, b) { return (Number(b.carryCostUsd) || 0) - (Number(a.carryCostUsd) || 0); })[0] || null;
+
+    let tip = 'Tip: Keep prefix stable mid-burst; prefer StartLine/EndLine reads and isolate noisy exploration in subagents.';
+    const dupCount = Number(wl.duplicateReadCount) || 0;
+    if (dupCount > 0 && exactDups.length > 0) {
+      const topDupName = exactDups[0].shortName || shortPath(exactDups[0].path);
+      tip = 'Tip: ' + dupCount + ' exact duplicate read' + (dupCount === 1 ? '' : 's') + ' (top: ' + topDupName + ') — use targeted StartLine/EndLine ranges instead of full re-reads.';
+    } else if (topTool && ((Number(topTool.carryCostUsd) || 0) >= 0.02 || (Number(topTool.totalOutputBytes) || 0) >= 40960)) {
+      tip = 'Tip: Heavy tool ' + topTool.name + ' (' + fmtBytes(topTool.totalOutputBytes) + ', ' + fmtUSD(topTool.carryCostUsd || 0) + ' carry) — scope reads with StartLine/EndLine or pipe verbose logs to scratch.';
+    } else if (bloatedSkill) {
+      tip = 'Tip: Bloated skill ' + bloatedSkill.skillName + ' (~' + fmtTokens(bloatedSkill.estimatedTokens) + ' tok) adds carry cost — move bulky reference tables to references/.';
+    }
+
+    const metaParts = [fmtTokens(latestCtx) + ' tok'];
+    if (hasWarmRate) metaParts.push('Warm ' + warmRate.toFixed(1) + '%');
+    if (idleMs >= 60000) metaParts.push('Idle ' + idleMin + 'm');
+
+    return {
+      level: level,
+      label: label,
+      desc: desc,
+      tip: tip,
+      meta: metaParts.join(' · '),
+    };
+  }
+
+  function renderCompactReadiness(p) {
+    const banner = document.getElementById('compact-readiness-banner');
+    const pill = document.getElementById('compact-readiness-pill');
+    const meta = document.getElementById('compact-readiness-meta');
+    const desc = document.getElementById('compact-readiness-desc');
+    const tip = document.getElementById('compact-readiness-tip');
+    if (!banner || !pill || !desc || !tip) return;
+
+    const r = computeCompactReadiness(p);
+    banner.className = 'readiness-banner ' + r.level;
+    pill.className = 'readiness-pill ' + r.level;
+    pill.textContent = r.label;
+    if (meta) meta.textContent = r.meta;
+    desc.textContent = r.desc;
+    tip.textContent = r.tip;
+  }
+
   // ==================== CONTEXT MANAGEMENT & WASTE DEEP DIVE ====================
   function renderContextManagement(p) {
+    renderCompactReadiness(p);
     const strip = document.getElementById('context-bar-strip');
     const list = document.getElementById('context-categories-list');
     const wasteBadge = document.getElementById('waste-total-badge');
@@ -2211,9 +2301,18 @@
     document.getElementById('budget-max-usd').value = b.maxSessionUsd != null ? b.maxSessionUsd : 5.0;
     document.getElementById('budget-cliff-enabled').checked = Boolean(b.cliffWarnEnabled);
     document.getElementById('budget-cliff-tokens').value = b.cliffWarnTokens != null ? b.cliffWarnTokens : 180000;
+    const bloatEnabledEl = document.getElementById('budget-bloat-enabled');
+    const largeFileKbEl = document.getElementById('budget-large-file-kb');
+    const kbVal = b.largeFileWarnKb != null && Number(b.largeFileWarnKb) > 0 ? Number(b.largeFileWarnKb) : 40;
+    if (bloatEnabledEl) bloatEnabledEl.checked = Boolean(b.bloatGuardEnabled);
+    if (largeFileKbEl) largeFileKbEl.value = kbVal;
     const badge = document.getElementById('budget-status-badge');
-    badge.textContent = b.enabled ? 'Active · ' + fmtUSD(b.maxSessionUsd) : 'Off';
-    badge.className = 'panel-badge ' + (b.enabled ? 'is-ok' : '');
+    const activeGuards = [];
+    if (b.enabled) activeGuards.push(fmtUSD(b.maxSessionUsd));
+    if (b.cliffWarnEnabled) activeGuards.push('Cliff');
+    if (b.bloatGuardEnabled) activeGuards.push('Large-File ' + kbVal + 'KB');
+    badge.textContent = activeGuards.length > 0 ? 'Active · ' + activeGuards.join(' + ') : 'Off';
+    badge.className = 'panel-badge ' + (activeGuards.length > 0 ? 'is-ok' : '');
   }
 
   // ==================== ANALYSIS & RECOMMENDATIONS MODAL ====================
@@ -2977,11 +3076,17 @@
       budgetForm.addEventListener('submit', async function (e) {
         e.preventDefault();
         const fb = document.getElementById('budget-feedback');
+        const largeFileKbRaw = Number(document.getElementById('budget-large-file-kb').value);
+        const largeFileWarnKb = Number.isFinite(largeFileKbRaw) && largeFileKbRaw >= 10
+          ? Math.min(2000, Math.round(largeFileKbRaw))
+          : 40;
         const payload = {
           enabled: document.getElementById('budget-enabled').checked,
           maxSessionUsd: Number(document.getElementById('budget-max-usd').value) || 5.0,
           cliffWarnEnabled: document.getElementById('budget-cliff-enabled').checked,
           cliffWarnTokens: Number(document.getElementById('budget-cliff-tokens').value) || 180000,
+          bloatGuardEnabled: document.getElementById('budget-bloat-enabled').checked,
+          largeFileWarnKb: largeFileWarnKb,
         };
         try {
           const res = await apiFetch('/api/budget', {

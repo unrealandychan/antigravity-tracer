@@ -155,6 +155,8 @@ type BudgetConfig struct {
 	AskEveryExceededTool bool    `json:"askEveryExceededTool"`
 	CliffWarnEnabled     bool    `json:"cliffWarnEnabled"`
 	CliffWarnTokens      int64   `json:"cliffWarnTokens"`
+	BloatGuardEnabled    bool    `json:"bloatGuardEnabled"`
+	LargeFileWarnKB      int     `json:"largeFileWarnKb"`
 	Source               string  `json:"source,omitempty"`
 	UpdatedAt            *string `json:"updatedAt,omitempty"`
 }

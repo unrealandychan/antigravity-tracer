@@ -51,10 +51,12 @@ type cliArgs struct {
 	outputPath       string
 	jsonOut          bool
 	intervalSec      float64
-	maxUSD           *float64
-	cliffWarnTokens  *int64
-	cliffWarnEnabled *bool
-	askEvery         *bool
+	maxUSD            *float64
+	cliffWarnTokens   *int64
+	cliffWarnEnabled  *bool
+	bloatGuardEnabled *bool
+	largeFileWarnKB   *int
+	askEvery          *bool
 	tierID           string
 	rateInput        *float64
 	rateCache        *float64
@@ -319,6 +321,23 @@ func parseArgs(argv []string) cliArgs {
 		case "--disable-cliff-warn":
 			f := false
 			out.cliffWarnEnabled = &f
+		case "--enable-bloat-guard":
+			t := true
+			out.bloatGuardEnabled = &t
+		case "--disable-bloat-guard":
+			f := false
+			out.bloatGuardEnabled = &f
+		case "--large-file-kb":
+			if v, ok := nextVal(); ok {
+				n, err := strconv.Atoi(v)
+				if err != nil || n <= 0 {
+					out.parseErr = fmt.Errorf("invalid --large-file-kb value %q: must be a positive integer", v)
+				} else {
+					out.largeFileWarnKB = &n
+				}
+			} else {
+				out.parseErr = fmt.Errorf("missing value for --large-file-kb")
+			}
 		case "--ask-every":
 			t := true
 			out.askEvery = &t
@@ -452,6 +471,9 @@ Options:
   --cliff-warn-tokens <N>          Set >200K cliff warning threshold tokens (default: 170000)
   --enable-cliff-warn              Enable PreInvocation ephemeral cliff warning
   --disable-cliff-warn             Disable PreInvocation ephemeral cliff warning
+  --enable-bloat-guard             Enable PreToolUse large-file unbounded read guard
+  --disable-bloat-guard            Disable PreToolUse large-file unbounded read guard
+  --large-file-kb <N>              Set large-file read warning threshold in KB (default: 40)
   --ask-every                      Prompt on every tool call above --max-usd
   --reset                          Reset budget config to passive defaults
   --all, --overall                 Inspect all indexed local sessions
@@ -784,10 +806,19 @@ func renderBudgetCLI(cfg models.BudgetConfig, wm *models.SessionWatermark) strin
 	if cfg.CliffWarnEnabled {
 		cliff = fmt.Sprintf("ACTIVE · warn at %s tokens", fmtCompactTokens(cfg.CliffWarnTokens))
 	}
+	largeKB := cfg.LargeFileWarnKB
+	if largeKB <= 0 {
+		largeKB = guard.DefaultLargeFileWarnKB
+	}
+	bloat := fmt.Sprintf("disabled (threshold %d KB)", largeKB)
+	if cfg.BloatGuardEnabled {
+		bloat = fmt.Sprintf("ACTIVE · warn >%d KB unbounded reads", largeKB)
+	}
 	lines := []string{
 		cBold("Antigravity Tracer — Local Budget Guardrail"),
 		fmt.Sprintf("Session USD Cap   : %s", status),
 		fmt.Sprintf("200K Cliff Warn   : %s", cliff),
+		fmt.Sprintf("Bloat Guard       : %s", bloat),
 		fmt.Sprintf("Ask Every Tool    : %v", cfg.AskEveryExceededTool),
 	}
 	if wm != nil {
@@ -1110,7 +1141,7 @@ func main() {
 		if action == "" {
 			if args.reset {
 				action = "reset"
-			} else if args.maxUSD != nil || args.cliffWarnTokens != nil || args.cliffWarnEnabled != nil || args.askEvery != nil {
+			} else if args.maxUSD != nil || args.cliffWarnTokens != nil || args.cliffWarnEnabled != nil || args.askEvery != nil || args.bloatGuardEnabled != nil || args.largeFileWarnKB != nil {
 				action = "set"
 			} else {
 				action = "status"
@@ -1127,6 +1158,8 @@ func main() {
 				CliffWarnTokens:      args.cliffWarnTokens,
 				CliffWarnEnabled:     args.cliffWarnEnabled,
 				AskEveryExceededTool: args.askEvery,
+				BloatGuardEnabled:    args.bloatGuardEnabled,
+				LargeFileWarnKB:      args.largeFileWarnKB,
 			})
 		default:
 			cfg = guard.LoadBudgetConfig(dataDir)

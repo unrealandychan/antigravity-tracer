@@ -896,3 +896,256 @@ func TestViewFileAbsolutePathSkillAndDuplicateDetection(t *testing.T) {
 		}
 	}
 }
+
+func TestContextCleaningBloatGuardAndColdCacheCompactCoach(t *testing.T) {
+	tmpData := t.TempDir()
+	tmpWs := t.TempDir()
+	t.Setenv("TRACER_DATA_DIR", tmpData)
+
+	// 1. Verify passive defaults & /api/budget persistence + reset.
+	defCfg := guard.LoadBudgetConfig(tmpData)
+	if defCfg.BloatGuardEnabled || defCfg.LargeFileWarnKB != guard.DefaultLargeFileWarnKB {
+		t.Fatalf("expected passive default BloatGuardEnabled=false LargeFileWarnKB=%d, got %+v", guard.DefaultLargeFileWarnKB, defCfg)
+	}
+
+	var port int
+	handler := server.NewHandler(tmpData, false, "", func() int { return port })
+	ts := httptest.NewServer(handler)
+	defer ts.Close()
+	_, _ = fmt.Sscanf(ts.URL, "http://127.0.0.1:%d", &port)
+
+	saveReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/budget", strings.NewReader(`{"bloatGuardEnabled":true,"largeFileWarnKb":60,"cliffWarnEnabled":true}`))
+	saveReq.Header.Set("Content-Type", "application/json")
+	saveResp, err := http.DefaultClient.Do(saveReq)
+	if err != nil {
+		t.Fatalf("POST /api/budget: %v", err)
+	}
+	var postBody struct {
+		Config models.BudgetConfig `json:"config"`
+	}
+	_ = json.NewDecoder(saveResp.Body).Decode(&postBody)
+	saveResp.Body.Close()
+	if saveResp.StatusCode != http.StatusOK || !postBody.Config.BloatGuardEnabled || postBody.Config.LargeFileWarnKB != 60 || !postBody.Config.CliffWarnEnabled {
+		t.Fatalf("unexpected POST /api/budget response: status=%d cfg=%+v", saveResp.StatusCode, postBody.Config)
+	}
+
+	resetReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/budget", strings.NewReader(`{"reset":true}`))
+	resetReq.Header.Set("Content-Type", "application/json")
+	resetResp, err := http.DefaultClient.Do(resetReq)
+	if err != nil {
+		t.Fatalf("POST /api/budget reset: %v", err)
+	}
+	var resetBody struct {
+		Config models.BudgetConfig `json:"config"`
+	}
+	_ = json.NewDecoder(resetResp.Body).Decode(&resetBody)
+	resetResp.Body.Close()
+	if resetResp.StatusCode != http.StatusOK || resetBody.Config.BloatGuardEnabled || resetBody.Config.LargeFileWarnKB != 40 {
+		t.Fatalf("unexpected reset /api/budget response: status=%d cfg=%+v", resetResp.StatusCode, resetBody.Config)
+	}
+
+	// Prepare test files in tmpWs.
+	largePath := filepath.Join(tmpWs, "big_dump.log")
+	mustWriteFile(t, largePath, strings.Repeat("x", 50*1024))
+	smallPath := filepath.Join(tmpWs, "small.go")
+	mustWriteFile(t, smallPath, "package small\n")
+	lockPath := filepath.Join(tmpWs, "package-lock.json")
+	mustWriteFile(t, lockPath, `{"lockfileVersion":3}`)
+	minJSPath := filepath.Join(tmpWs, "vendor.min.js")
+	mustWriteFile(t, minJSPath, "var a=1;")
+
+	runHook := func(event string, hookPayload map[string]any) map[string]any {
+		t.Helper()
+		b, err := json.Marshal(hookPayload)
+		if err != nil {
+			t.Fatalf("marshal hook payload: %v", err)
+		}
+		var out bytes.Buffer
+		code := guard.RunHookCLI([]string{event}, bytes.NewReader(b), &out, nil)
+		if code != 0 {
+			t.Fatalf("RunHookCLI(%s) exited %d", event, code)
+		}
+		var parsed map[string]any
+		if err := json.Unmarshal(bytes.TrimSpace(out.Bytes()), &parsed); err != nil {
+			t.Fatalf("unmarshal hook stdout %q: %v", out.String(), err)
+		}
+		return parsed
+	}
+
+	// 2. BloatGuardEnabled OFF -> allows unbounded large file.
+	res := runHook("PreToolUse", map[string]any{
+		"cwd": tmpWs,
+		"toolCall": map[string]any{
+			"name": "read_file",
+			"args": map[string]any{"Path": largePath},
+		},
+	})
+	if res["decision"] != "allow" {
+		t.Fatalf("expected decision=allow when BloatGuardEnabled=false, got %+v", res)
+	}
+
+	// 3. Enable BloatGuardEnabled=true (40 KB default).
+	bloatOn := true
+	if _, err := guard.SaveBudgetConfig(tmpData, guard.SaveBudgetPayload{BloatGuardEnabled: &bloatOn}); err != nil {
+		t.Fatalf("SaveBudgetConfig enable bloat guard: %v", err)
+	}
+
+	// 3a. Unbounded large file via read_file -> ask with basename only (no directory leak).
+	res = runHook("PreToolUse", map[string]any{
+		"cwd": tmpWs,
+		"toolCall": map[string]any{
+			"name": "read_file",
+			"args": map[string]any{"Path": largePath},
+		},
+	})
+	reason, _ := res["reason"].(string)
+	if res["decision"] != "ask" || !strings.Contains(reason, "big_dump.log") || !strings.Contains(reason, "50.0 KB") || !strings.Contains(reason, "tokens") {
+		t.Fatalf("expected decision=ask with basename/size/tokens, got %+v", res)
+	}
+	if strings.Contains(reason, tmpWs) || strings.Contains(reason, filepath.Dir(largePath)) || strings.Contains(reason, "/home/") {
+		t.Fatalf("reason leaked directory path: %q", reason)
+	}
+
+	// 3b. Unbounded relative path resolved against cwd via view_file AbsolutePath/Path -> ask.
+	res = runHook("PreToolUse", map[string]any{
+		"cwd": tmpWs,
+		"toolCall": map[string]any{
+			"name": "view_file",
+			"args": map[string]any{"AbsolutePath": "big_dump.log"},
+		},
+	})
+	if res["decision"] != "ask" {
+		t.Fatalf("expected view_file relative large file resolved against cwd to ask, got %+v", res)
+	}
+
+	// 3c. Known massive generated files (package-lock.json, *.min.js) -> ask even if small.
+	for _, genPath := range []string{lockPath, minJSPath} {
+		res = runHook("PreToolUse", map[string]any{
+			"cwd": tmpWs,
+			"toolCall": map[string]any{
+				"name": "read_file",
+				"args": map[string]any{"Path": genPath},
+			},
+		})
+		rStr, _ := res["reason"].(string)
+		if res["decision"] != "ask" || !strings.Contains(rStr, filepath.Base(genPath)) || strings.Contains(rStr, tmpWs) {
+			t.Fatalf("expected generated file %s to ask with basename only, got %+v", filepath.Base(genPath), res)
+		}
+	}
+
+	// 3d. Bounded read with StartLine/EndLine -> allow cleanly.
+	res = runHook("PreToolUse", map[string]any{
+		"cwd": tmpWs,
+		"toolCall": map[string]any{
+			"name": "read_file",
+			"args": map[string]any{"Path": largePath, "StartLine": 1, "EndLine": 80},
+		},
+	})
+	if res["decision"] != "allow" {
+		t.Fatalf("expected bounded StartLine/EndLine read to allow, got %+v", res)
+	}
+
+	res = runHook("PreToolUse", map[string]any{
+		"cwd": tmpWs,
+		"toolCall": map[string]any{
+			"name": "view_file",
+			"args": map[string]any{"AbsolutePath": largePath, "StartLine": "10"},
+		},
+	})
+	if res["decision"] != "allow" {
+		t.Fatalf("expected bounded StartLine read to allow, got %+v", res)
+	}
+
+	// 3e. Small normal file without bounds -> allow cleanly.
+	res = runHook("PreToolUse", map[string]any{
+		"cwd": tmpWs,
+		"toolCall": map[string]any{
+			"name": "read_file",
+			"args": map[string]any{"Path": smallPath},
+		},
+	})
+	if res["decision"] != "allow" {
+		t.Fatalf("expected small normal file to allow, got %+v", res)
+	}
+
+	// 4. Opportunistic Cold-Cache /compact Coach on PreInvocation.
+	cliffOn := true
+	cliffTok := int64(170_000)
+	if _, err := guard.SaveBudgetConfig(tmpData, guard.SaveBudgetPayload{
+		CliffWarnEnabled: &cliffOn,
+		CliffWarnTokens:  &cliffTok,
+	}); err != nil {
+		t.Fatalf("SaveBudgetConfig enable cliff warn: %v", err)
+	}
+
+	convID := "cold-cache-coach-session"
+	wmPath := filepath.Join(tmpData, "watermarks", convID+".json")
+	writeWM := func(wm models.SessionWatermark) {
+		t.Helper()
+		b, err := json.Marshal(wm)
+		if err != nil {
+			t.Fatalf("marshal watermark: %v", err)
+		}
+		mustWriteFile(t, wmPath, string(b))
+	}
+
+	// 4a. Warm cache (idle 1m < 5m, 135K context) -> silent `{}`.
+	writeWM(models.SessionWatermark{
+		ConversationID:          convID,
+		ActiveModel:             "gemini-4-neon-high",
+		Compactions:             0,
+		LatestContextTokens:     135_000,
+		LastCliffWarnCompaction: -1,
+		UpdatedAtMs:             time.Now().UTC().Add(-1 * time.Minute).UnixMilli(),
+	})
+	res = runHook("PreInvocation", map[string]any{"conversationId": convID})
+	if _, hasSteps := res["injectSteps"]; hasSteps {
+		t.Fatalf("expected no PreInvocation hint while cache is warm (<5m idle), got %+v", res)
+	}
+
+	// 4b. Cold cache (idle 6m >= 5m, 135K context < 170K) -> emits ephemeral cleaning hint once.
+	writeWM(models.SessionWatermark{
+		ConversationID:          convID,
+		ActiveModel:             "gemini-4-neon-high",
+		Compactions:             0,
+		LatestContextTokens:     135_000,
+		LastCliffWarnCompaction: -1,
+		UpdatedAtMs:             time.Now().UTC().Add(-6 * time.Minute).UnixMilli(),
+	})
+	res = runHook("PreInvocation", map[string]any{"conversationId": convID})
+	steps, ok := res["injectSteps"].([]any)
+	if !ok || len(steps) != 1 {
+		t.Fatalf("expected 1 injectStep for cold-cache /compact coach, got %+v", res)
+	}
+	stepMap, _ := steps[0].(map[string]any)
+	msg, _ := stepMap["ephemeralMessage"].(string)
+	if !strings.Contains(msg, "135K tokens") || !strings.Contains(msg, "zero extra cache-miss penalty") {
+		t.Fatalf("unexpected cold-cache cleaning hint message: %q", msg)
+	}
+
+	// 4c. Second PreInvocation in same compaction epoch -> silent `{}` (once per compaction epoch).
+	res = runHook("PreInvocation", map[string]any{"conversationId": convID})
+	if _, hasSteps := res["injectSteps"]; hasSteps {
+		t.Fatalf("expected cold-cache coach to fire at most once per compaction epoch, got %+v", res)
+	}
+
+	// 4d. Existing >= CliffWarnTokens warning on Pro model still intact in next epoch.
+	writeWM(models.SessionWatermark{
+		ConversationID:          convID,
+		ActiveModel:             "gemini-3-pro",
+		Compactions:             1,
+		LatestContextTokens:     175_000,
+		LastCliffWarnCompaction: 0,
+		UpdatedAtMs:             time.Now().UTC().Add(-10 * time.Second).UnixMilli(),
+	})
+	res = runHook("PreInvocation", map[string]any{"conversationId": convID})
+	steps, ok = res["injectSteps"].([]any)
+	if !ok || len(steps) != 1 {
+		t.Fatalf("expected existing >=CliffWarnTokens warning to remain intact, got %+v", res)
+	}
+	stepMap, _ = steps[0].(map[string]any)
+	msg, _ = stepMap["ephemeralMessage"].(string)
+	if !strings.Contains(msg, "175.0K / 200K") {
+		t.Fatalf("unexpected cliff warning message: %q", msg)
+	}
+}

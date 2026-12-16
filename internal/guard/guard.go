@@ -24,9 +24,12 @@ import (
 )
 
 const (
-	DefaultCliffWarnTokens int64 = 170_000
-	maxHookStdinBytes            = 256 * 1024
-	watermarkSchemaVersion       = 2
+	DefaultCliffWarnTokens    int64 = 170_000
+	DefaultLargeFileWarnKB    int   = 40
+	coldCacheCompactMinTokens int64 = 120_000
+	coldCacheIdleThresholdMs  int64 = 5 * 60 * 1000
+	maxHookStdinBytes               = 256 * 1024
+	watermarkSchemaVersion          = 2
 )
 
 var (
@@ -42,6 +45,8 @@ type SaveBudgetPayload struct {
 	AskEveryExceededTool *bool    `json:"askEveryExceededTool,omitempty"`
 	CliffWarnEnabled     *bool    `json:"cliffWarnEnabled,omitempty"`
 	CliffWarnTokens      *int64   `json:"cliffWarnTokens,omitempty"`
+	BloatGuardEnabled    *bool    `json:"bloatGuardEnabled,omitempty"`
+	LargeFileWarnKB      *int     `json:"largeFileWarnKb,omitempty"`
 }
 
 type rawBudgetDisk struct {
@@ -50,6 +55,8 @@ type rawBudgetDisk struct {
 	AskEveryExceededTool *bool    `json:"askEveryExceededTool"`
 	CliffWarnEnabled     *bool    `json:"cliffWarnEnabled"`
 	CliffWarnTokens      *int64   `json:"cliffWarnTokens"`
+	BloatGuardEnabled    *bool    `json:"bloatGuardEnabled"`
+	LargeFileWarnKB      *int     `json:"largeFileWarnKb"`
 	UpdatedAt            *string  `json:"updatedAt"`
 }
 
@@ -60,6 +67,8 @@ func defaultBudgetConfig() models.BudgetConfig {
 		AskEveryExceededTool: false,
 		CliffWarnEnabled:     false,
 		CliffWarnTokens:      DefaultCliffWarnTokens,
+		BloatGuardEnabled:    false,
+		LargeFileWarnKB:      DefaultLargeFileWarnKB,
 		Source:               "default",
 	}
 }
@@ -117,6 +126,16 @@ func loadDiskBudgetConfig(dataDir string, allowHomeFallback bool) models.BudgetC
 				cfg.CliffWarnTokens = *disk.CliffWarnTokens
 			} else {
 				cfg.CliffWarnTokens = DefaultCliffWarnTokens
+			}
+		}
+		if disk.BloatGuardEnabled != nil {
+			cfg.BloatGuardEnabled = *disk.BloatGuardEnabled
+		}
+		if disk.LargeFileWarnKB != nil {
+			if *disk.LargeFileWarnKB > 0 {
+				cfg.LargeFileWarnKB = *disk.LargeFileWarnKB
+			} else {
+				cfg.LargeFileWarnKB = DefaultLargeFileWarnKB
 			}
 		}
 		cfg.UpdatedAt = disk.UpdatedAt
@@ -182,6 +201,16 @@ func SaveBudgetConfig(dataDir string, payload SaveBudgetPayload) (models.BudgetC
 	}
 	if payload.CliffWarnEnabled != nil {
 		next.CliffWarnEnabled = *payload.CliffWarnEnabled
+	}
+	if payload.LargeFileWarnKB != nil {
+		if *payload.LargeFileWarnKB > 0 {
+			next.LargeFileWarnKB = *payload.LargeFileWarnKB
+		} else {
+			next.LargeFileWarnKB = DefaultLargeFileWarnKB
+		}
+	}
+	if payload.BloatGuardEnabled != nil {
+		next.BloatGuardEnabled = *payload.BloatGuardEnabled
 	}
 
 	now := time.Now().UTC().Format(time.RFC3339Nano)
@@ -399,6 +428,19 @@ func RunHookCLI(args []string, stdin io.Reader, stdout io.Writer, onStop func(da
 				}
 			}
 		}
+		if reason, ask := checkBloatGuard(cfg, toolName, payload, workspaceCwd); ask {
+			out, err := json.Marshal(struct {
+				Decision string `json:"decision"`
+				Reason   string `json:"reason"`
+			}{
+				Decision: "ask",
+				Reason:   reason,
+			})
+			if err == nil {
+				emit(string(out))
+				return 0
+			}
+		}
 		emit(`{"decision":"allow"}`)
 		return 0
 	}
@@ -424,6 +466,30 @@ func RunHookCLI(args []string, stdin io.Reader, stdout io.Writer, onStop func(da
 						modelLabel,
 					)
 					// Emit ephemeralMessage rather than systemMessage so Turn-0 prefix cache stays intact.
+					out, err := json.Marshal(struct {
+						InjectSteps []struct {
+							EphemeralMessage string `json:"ephemeralMessage"`
+						} `json:"injectSteps"`
+					}{
+						InjectSteps: []struct {
+							EphemeralMessage string `json:"ephemeralMessage"`
+						}{{EphemeralMessage: msg}},
+					})
+					if err == nil {
+						emit(string(out))
+						return 0
+					}
+				} else if wm.LatestContextTokens >= coldCacheCompactMinTokens &&
+					wm.LatestContextTokens < cfg.CliffWarnTokens &&
+					wm.UpdatedAtMs > 0 &&
+					time.Now().UTC().UnixMilli()-wm.UpdatedAtMs >= coldCacheIdleThresholdMs &&
+					wm.LastCliffWarnCompaction < wm.Compactions {
+					wm.LastCliffWarnCompaction = wm.Compactions
+					_ = saveWatermark(dataDir, wm)
+					msg := fmt.Sprintf(
+						"Antigravity Tracer context cleaning hint: session context is %dK tokens and the prefix cache expired during idle time (>5m). Running /compact now reclaims context with zero extra cache-miss penalty.",
+						int64(math.Round(float64(wm.LatestContextTokens)/1000.0)),
+					)
 					out, err := json.Marshal(struct {
 						InjectSteps []struct {
 							EphemeralMessage string `json:"ephemeralMessage"`
@@ -503,7 +569,7 @@ func FormatBudgetCLI(cfg models.BudgetConfig, activeWM *models.SessionWatermark,
 	cAmber := func(s string) string { return ansi("33", s) }
 	cCyan := func(s string) string { return ansi("36", s) }
 
-	anyActive := (cfg.Enabled && cfg.MaxSessionUSD > 0) || cfg.CliffWarnEnabled
+	anyActive := (cfg.Enabled && cfg.MaxSessionUSD > 0) || cfg.CliffWarnEnabled || cfg.BloatGuardEnabled
 	badge := cDim("PASSIVE / OPT-IN")
 	if anyActive {
 		badge = cEmerald("ARMED")
@@ -513,7 +579,7 @@ func FormatBudgetCLI(cfg models.BudgetConfig, activeWM *models.SessionWatermark,
 		src = "default"
 	}
 
-	capStatus := cDim("Disabled (opt-in via 'pulse budget set --max-usd 5.00')")
+	capStatus := cDim("Disabled (opt-in via 'tracer budget set --max-usd 5.00')")
 	if cfg.Enabled && cfg.MaxSessionUSD > 0 {
 		mode := "ask once per cap"
 		if cfg.AskEveryExceededTool {
@@ -531,11 +597,21 @@ func FormatBudgetCLI(cfg models.BudgetConfig, activeWM *models.SessionWatermark,
 		cliffStatus = cCyan(fmt.Sprintf("Enabled @ %.1fK tokens (once per /compact epoch · ephemeralMessage)", float64(cliffTok)/1000.0))
 	}
 
+	largeKB := cfg.LargeFileWarnKB
+	if largeKB <= 0 {
+		largeKB = DefaultLargeFileWarnKB
+	}
+	bloatStatus := cDim(fmt.Sprintf("Disabled (threshold %d KB · opt-in via '--enable-bloat-guard')", largeKB))
+	if cfg.BloatGuardEnabled {
+		bloatStatus = cCyan(fmt.Sprintf("Enabled >%d KB unbounded reads (PreToolUse)", largeKB))
+	}
+
 	lines := []string{
 		fmt.Sprintf("%s  [%s · source: %s]", cBold("Antigravity Tracer — Session Budget & Circuit Breakers"), badge, src),
 		strings.Repeat("─", 74),
 		fmt.Sprintf("Session USD Cap (PreToolUse)     : %s", capStatus),
 		fmt.Sprintf(">200K Cliff Guard (PreInvocation): %s", cliffStatus),
+		fmt.Sprintf("Bloat Guard (PreToolUse)         : %s", bloatStatus),
 	}
 
 	if activeWM != nil && activeWM.ConversationID != "" {
@@ -1019,6 +1095,146 @@ func extractToolCallMeta(payload map[string]any) (string, string) {
 		}
 	}
 	return tName, tID
+}
+
+func extractToolCallArgs(payload map[string]any) map[string]any {
+	decodeMap := func(raw any) map[string]any {
+		switch v := raw.(type) {
+		case map[string]any:
+			return v
+		case string:
+			trimmed := strings.TrimSpace(v)
+			if trimmed == "" {
+				return nil
+			}
+			var m map[string]any
+			if json.Unmarshal([]byte(trimmed), &m) == nil {
+				return m
+			}
+		}
+		return nil
+	}
+	for _, nestedKey := range []string{"toolCall", "tool_call"} {
+		if tc, ok := payload[nestedKey].(map[string]any); ok {
+			for _, argKey := range []string{"args", "arguments", "input", "tool_input", "toolInput"} {
+				if m := decodeMap(tc[argKey]); m != nil {
+					return m
+				}
+			}
+		}
+	}
+	for _, argKey := range []string{"tool_input", "toolInput", "args", "arguments", "input"} {
+		if m := decodeMap(payload[argKey]); m != nil {
+			return m
+		}
+	}
+	return nil
+}
+
+func hasLineBoundArg(args map[string]any, keys ...string) bool {
+	for _, k := range keys {
+		raw, ok := args[k]
+		if !ok || raw == nil {
+			continue
+		}
+		switch v := raw.(type) {
+		case string:
+			s := strings.TrimSpace(v)
+			if s != "" && s != "0" {
+				return true
+			}
+		case float64:
+			if v > 0 {
+				return true
+			}
+		case int:
+			if v > 0 {
+				return true
+			}
+		case int64:
+			if v > 0 {
+				return true
+			}
+		case json.Number:
+			if n, err := v.Int64(); err == nil && n > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isKnownMassiveGeneratedFile(base string) bool {
+	lower := strings.ToLower(strings.TrimSpace(base))
+	switch lower {
+	case "package-lock.json", "pnpm-lock.yaml", "yarn.lock", "transcript_full.jsonl":
+		return true
+	}
+	return strings.HasSuffix(lower, ".min.js") || strings.HasSuffix(lower, ".min.css")
+}
+
+func checkBloatGuard(cfg models.BudgetConfig, toolName string, payload map[string]any, workspaceCwd string) (string, bool) {
+	if !cfg.BloatGuardEnabled {
+		return "", false
+	}
+	baseTool := strings.TrimPrefix(strings.ToLower(strings.TrimSpace(toolName)), "default_api:")
+	if baseTool != "read_file" && baseTool != "view_file" {
+		return "", false
+	}
+	args := extractToolCallArgs(payload)
+	if len(args) == 0 {
+		return "", false
+	}
+	if hasLineBoundArg(args, "StartLine", "startLine", "start_line") ||
+		hasLineBoundArg(args, "EndLine", "endLine", "end_line") {
+		return "", false
+	}
+
+	rawPath := normalizeLocalPath(strFromMap(args, "Path", "AbsolutePath", "path", "absolutePath", "absolute_path", "file_path", "filePath"))
+	if rawPath == "" {
+		return "", false
+	}
+	targetPath := rawPath
+	if !filepath.IsAbs(targetPath) && strings.TrimSpace(workspaceCwd) != "" {
+		targetPath = filepath.Join(workspaceCwd, targetPath)
+	}
+	base := filepath.Base(targetPath)
+	if base == "" || base == "." || base == "/" || base == string(filepath.Separator) {
+		return "", false
+	}
+
+	warnKB := cfg.LargeFileWarnKB
+	if warnKB <= 0 {
+		warnKB = DefaultLargeFileWarnKB
+	}
+	thresholdBytes := int64(warnKB) * 1024
+
+	var sizeBytes int64
+	var hasStat bool
+	if st, err := os.Stat(targetPath); err == nil && !st.IsDir() {
+		sizeBytes = st.Size()
+		hasStat = true
+	}
+	exceedsSize := hasStat && sizeBytes > thresholdBytes
+	knownMassive := isKnownMassiveGeneratedFile(base)
+	if !exceedsSize && !knownMassive {
+		return "", false
+	}
+
+	if hasStat && sizeBytes > 0 {
+		sizeKB := float64(sizeBytes) / 1024.0
+		estTokens := (sizeBytes + 3) / 4
+		return fmt.Sprintf(
+			"Antigravity Tracer context hygiene guard: reading %s (%.1f KB) without StartLine/EndLine will carry ~%d tokens forward across upcoming turns. Prefer targeted StartLine/EndLine reads, or approve to read the full file.",
+			base,
+			sizeKB,
+			estTokens,
+		), true
+	}
+	return fmt.Sprintf(
+		"Antigravity Tracer context hygiene guard: reading %s (generated file) without StartLine/EndLine can carry thousands of tokens forward across upcoming turns. Prefer targeted StartLine/EndLine reads, or approve to read the full file.",
+		base,
+	), true
 }
 
 func extractErrorFlag(payload map[string]any) bool {

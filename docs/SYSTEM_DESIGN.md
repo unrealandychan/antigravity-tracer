@@ -2,7 +2,23 @@
 
 > **100% local-only, zero-dependency Go 1.22 telemetry engine, live SSE HUD, CLI, and MCP server for Antigravity agent sessions.**
 
-This document explains how Antigravity Tracer works end-to-end—from local transcript discovery and exact token accounting to incremental caching, recursive subagent/swarm reconciliation, 1-second SSE streaming, and the embedded zero-egress UI.
+## TL;DR Architecture At a Glance
+
+Antigravity Tracer is a single local Go binary (`bin/tracer-core`) that watches your workstation's `transcript_full.jsonl` files read-only and computes exact per-turn token counts, prefix-cache efficiency, subagent rollups, and deterministic USD costs. All state (`pricing.json`, `budgets.json`, `rollup-index.json`, and `events.jsonl`) stays in your local data directory with zero outbound network calls. From that one engine, Tracer feeds four local interfaces simultaneously: a 1-second SSE Web Console (`127.0.0.1:18970`), an IDE Sidecar (`/hud`), a Terminal CLI (`tracer`), and a Stdio MCP server (`tracer://`).
+
+```mermaid
+flowchart LR
+    DISK["Local Disk: transcript_full.jsonl & Rules"]
+    CORE["Go Binary (bin/tracer-core): Analyzer, 9-Tier Pricing, Rollup Index & Guard Hooks"]
+    WEB["Web Console & Sidecar (127.0.0.1:18970)"]
+    CLI["CLI & Stdio MCP (tracer / tracer://)"]
+
+    DISK --> CORE
+    CORE --> WEB
+    CORE --> CLI
+```
+
+*Read on below for the complete engineering specification—covering design invariants, package layout, token semantics, recursive subagent DAG reconciliation, pricing rules, SSE streaming, and the security boundary.*
 
 ---
 
@@ -21,30 +37,30 @@ This document explains how Antigravity Tracer works end-to-end—from local tran
 ```mermaid
 flowchart LR
     subgraph Disk["Local Workstation Disk (Read-Only Inputs)"]
-        B["~/.gemini/*/brain/<uuid>/.system_generated/logs/<br/>transcript_full.jsonl & transcript.jsonl"]
+        B["Transcripts: ~/.gemini/*/brain/uuid/.system_generated/logs/transcript_full.jsonl"]
         R["Local Rules, Skills, Plugins & MCP Configs"]
     end
 
     subgraph State["Local Tracer Data (~/.gemini/antigravity-tracer-data)"]
-        IDX["rollup-index.json (v7)"]
+        IDX["rollup-index.json (incremental cache)"]
         EV["events.jsonl (lifecycle hooks)"]
-        PRC["pricing.json (local rate card)"]
+        PRC["pricing.json (local 9-tier rate card)"]
         BDG["budgets.json (local guardrails)"]
     end
 
     subgraph Engine["Go Core (cmd/tracer + internal/*)"]
-        DISC["Rollup Indexer<br/>incremental tail scan"]
-        AN["Transcript Analyzer &<br/>Subagent/Swarm DAG Builder"]
-        PR["Pricing Engine<br/>4-tier + >200K cliff"]
-        IN["Insights, Waste Ledger,<br/>Compare & Turn-0 Doctor"]
-        EXP["Sanitized Local Exporter<br/>Markdown / CSV / JSON"]
+        DISC["Rollup Indexer — incremental tail scan"]
+        AN["Transcript Analyzer & Subagent/Swarm DAG Builder"]
+        PR["Pricing Engine — 9-tier Gemini 4.0 + >200K cliff"]
+        IN["Insights, Waste Ledger, Compare & Turn-0 Doctor"]
+        EXP["Sanitized Local Exporter (Markdown / CSV / JSON)"]
     end
 
     subgraph Surfaces["Local-Only Delivery Surfaces"]
-        HTTP["Loopback HTTP + 1s SSE Server<br/>127.0.0.1:18970"]
-        UI["Embedded Vanilla SPA + /hud<br/>(//go:embed ui/*)"]
-        CLI["CLI Commands<br/>status / watch / overall / audit / pr"]
-        MCP["Stdio JSON-RPC 2.0 MCP Server<br/>tracer:// resources & tools"]
+        HTTP["Loopback HTTP + 1s SSE Server (127.0.0.1:18970)"]
+        UI["Embedded Vanilla SPA + /hud (go:embed ui/*)"]
+        CLI["CLI Commands (status / watch / overall / audit / pr / budget / pricing)"]
+        MCP["Stdio JSON-RPC 2.0 MCP Server (tracer:// resources & tools)"]
     end
 
     B --> DISC
@@ -77,13 +93,13 @@ flowchart LR
 | `internal/meta/` | Plugin root & data directory resolution (`TRACER_DATA_DIR`), semver parsing, atomic `0600` file writes, and runtime daemon metadata. |
 | `internal/models/` | Canonical JSON contracts (`SessionPulse`, `Summary`, `Turn`, `SubagentNode`, `ModelUsageRow`, `ContextAttribution`, `WasteLedger`, `AccountFinops`, `FreshnessInfo`, `HudModel`). |
 | `internal/pricing/` | Model-family tier classifier (`classifyModelWithConfidence`), 9-tier Gemini 4.0–era default rate card (Gemini 4 Carbon/Argon/Neon/Hydrogen, Gemini 3.x Flash/Pro, Claude 5.5, and legacy Gemini 2.5 tiers), `pricing.json` load/save/reset, and unrounded `Raw*` generation pricing. |
-| `internal/analyzer/rollup_index.go` | Incremental byte-offset transcript scanner (`rollup-index.json` v8), deep-cloned concurrency-safe `rollupMemCache`, `AccountFinops` (`7d` / `30d` / `all`) rollups, and reconciled synthetic demo history. |
+| `internal/analyzer/rollup_index.go` | Incremental byte-offset transcript scanner (`rollup-index.json` v9), deep-cloned concurrency-safe `rollupMemCache`, `AccountFinops` (`7d` / `30d` / `all`) rollups, and reconciled synthetic demo history. |
 | `internal/analyzer/analyzer.go` | Full single-session parser, `CHECKPOINT` billing, tool error & duplicate-read detection, byte-proportioned `ContextAttribution`, recursive `buildSubagentRollupRecursive`, `ModelBreakdown`, and demo session/subagent fixtures. |
 | `internal/analyzer/branch_finops.go` | Git branch attribution (`/pulse-pr` / `tracer pr`), associating sessions and commits with local spend and cache hit rates. |
 | `internal/insights/` | Tool categorization, skill bloat detection, 4-stage residual optimization waterfall, 5-gate narrative rubric, `HudModel` builder, and self-contained offline HTML `<agent-embed>` receipt generator (`widget.go`). |
 | `internal/compare/` | Iso-Model normalized session-vs-cohort and session-vs-session benchmarking. |
 | `internal/doctor/` | Local Turn-0 Context Tax auditor scanning rules, plugins, skills, and MCP schemas against the 20K static rules budget (with isolated synthetic demo audit for `?demo=true`). |
-| `internal/guard/` | Local session USD budget and pre-200K cliff warning evaluator (`budgets.json`). |
+| `internal/guard/` | Opt-in local safety hooks (`budgets.json`): session USD cap alerts, pre-200K Cliff Coach, cold-cache `/compact` hints (`PreInvocation`), and Large-File Read Guard (`PreToolUse`). |
 | `internal/exporter/` | Local-only sanitized `markdown`, `csv`, and `json` report generator backed by `redactor.go`. |
 | `internal/server/` | Loopback-enforced HTTP server, SPA routing (`/`, `/history`, `/diagnostics`, `/hud`), REST APIs, Sidecar `/preload.js` bridge, and 1-second `/api/stream` SSE broadcaster. |
 | `internal/mcp/` | Stdio JSON-RPC 2.0 MCP server exposing `tracer://` zero-schema resources and read-only tools. |
@@ -175,7 +191,7 @@ Users can override any rate locally via `POST /api/pricing` (saved atomically to
 
 ## 7. Caching, Concurrency & 1-Second Live SSE
 
-### 7.1 Incremental Rollup Index (`rollup-index.json`, v7)
+### 7.1 Incremental Rollup Index (`rollup-index.json`, v9)
 Scanning hundreds of multi-megabyte transcripts from byte 0 on every refresh would be slow. Instead, `SyncRollupIndex` persists per-conversation tail state (`LastOffset`, `LastMtimeNs`, `LastSize`, `Buckets[tier][longCtx]`, `DayBuckets`, `Tail.PendingTools`, `Tail.SeenReadRanges`):
 - When a transcript grows, only the appended bytes from `LastOffset` are scanned.
 - If a file shrinks or `rollupIndexVersion` bumps, it rescans cleanly from byte 0.
@@ -211,7 +227,7 @@ sequenceDiagram
 
 ## 8. Embedded UI & Antigravity Sidecar Integration
 
-- **Signal Band Wayfinder Shell (`ui/`):** Permanent Sign-Black (`#0B0B0B`) top navigation bar + sticky Schiphol-Yellow (`#F5C518`) Signal Band carrying clearance status (`CLEAR` / `WATCH` / `CLIFF`), reconciled `Parent + Subagents = Total` equation, 200K cliff fill gauge, and warm cache/error counters above warm-neutral Light (`#F7F7F5`) and Dark (`#111315`) workspaces.
+- **Calm Slate & Cobalt-Blue Shell (`ui/`):** Permanent Slate (`#18202C` light / `#11161F` dark) top navigation bar + sticky Slate Signal Band (`#EEF2F7` light / `#1C2330` dark) with Cobalt-Blue (`#2563EB` / `#3B82F6`) accents carrying clearance status (`CLEAR` / `WATCH` / `CLIFF`), reconciled `Parent + Subagents = Total` equation, 200K cliff fill gauge, and warm cache/error counters above clean Light (`#F8FAFC`) and Dark (`#121720`) workspaces, plus the live **Context Cleaning Readiness Banner** inside Context Management.
 - **Self-Hosted Typography:** Embeds SIL OFL 1.1 `Source Sans 3` variable WOFF2 (`29 KB`) at `ui/fonts/source-sans-3.woff2`, served locally from `/fonts/source-sans-3.woff2` with zero external network requests.
 - **3 Views + Compact `/hud`:** Live Session (`/`), Local History (`/history`), Rate Card & Doctor (`/diagnostics`), and zero-overflow `~300px` Sidebar HUD (`/hud` or `?compact=1`).
 - **Sidecar Bridge (`/preload.js`):** Injects `window.sidecar.fetch` (`X-Sidecar-Token`), synchronizes host IDE `theme-change` and `workspace-change` `postMessage` events, and preserves open disclosures, scroll position, inspected subagent selection, and dirty form inputs across 1-second SSE ticks.
