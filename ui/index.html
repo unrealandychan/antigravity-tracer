@@ -1,72 +1,60 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="light">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Antigravity Tracer · Local Telemetry HUD</title>
-  <link rel="icon" type="image/svg+xml" href="/logo.svg" />
-  <link rel="stylesheet" href="/styles.css" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Antigravity Tracer — Local Session Telemetry HUD</title>
+  <link rel="icon" type="image/svg+xml" href="/logo.svg">
+  <link rel="stylesheet" href="/styles.css">
   <script src="/preload.js"></script>
 </head>
 <body>
-  <a class="skip-link" href="#main-console">Skip to main content</a>
-
-  <!-- FULL CONSOLE TOP BAR (hidden in compact /hud mode) -->
-  <header id="console-topbar" class="topbar">
+  <header class="topbar" aria-label="Antigravity Tracer navigation">
     <div class="topbar-inner">
-      <div class="brand-group">
-        <a href="/" class="brand-link" data-route="live" aria-label="Antigravity Tracer Home">
-          <img src="/logo.svg" alt="" class="brand-logo" width="26" height="26" />
+      <div class="topbar-left">
+        <a href="/" class="brand" data-route="live">
+          <img src="/logo.svg" alt="" class="brand-logo" width="24" height="24">
           <span class="brand-name">Antigravity Tracer</span>
+          <span class="local-pill" data-tip="local_only">Local Only</span>
         </a>
-        <span class="badge badge-local" data-tip="local_only">Local Only</span>
+
+        <nav class="primary-tabs" aria-label="Primary views">
+          <a href="/" class="nav-tab is-active" data-route="live" aria-current="page">Live Session</a>
+          <a href="/history" class="nav-tab" data-route="history">History</a>
+          <a href="/diagnostics" class="nav-tab" data-route="diagnostics">Rate Card &amp; Doctor</a>
+        </nav>
       </div>
 
-      <nav class="primary-nav" aria-label="Primary views">
-        <a href="/" class="nav-tab is-active" data-route="live" aria-current="page">Live Session</a>
-        <a href="/history" class="nav-tab" data-route="history">History</a>
-        <a href="/diagnostics" class="nav-tab" data-route="diagnostics">Rate Card &amp; Doctor</a>
-      </nav>
-
       <div class="utility-controls">
-        <div id="live-status-pill" class="status-pill status-connecting" role="status" aria-live="polite" data-tip="live_freshness">
+        <div id="live-status-pill" class="status-pill is-connecting" role="status" aria-live="polite" data-tip="live_freshness">
           <span class="status-dot" aria-hidden="true"></span>
-          <span id="live-status-text" class="status-text">Connecting…</span>
+          <span id="live-status-text">Connecting...</span>
         </div>
 
         <div class="session-picker-wrap">
-          <label for="session-picker" class="sr-only">Active session</label>
-          <select id="session-picker" class="control-select" aria-label="Select local session" data-tip="session_picker">
-            <option value="">Latest session</option>
+          <label for="session-select" class="sr-only">Active local session</label>
+          <select id="session-select" class="control-select" aria-label="Select local session">
+            <option value="">Latest local session</option>
           </select>
-          <button id="autofollow-btn" type="button" class="control-btn is-active" aria-pressed="true" data-tip="auto_follow" title="Automatically follow newest active session">
-            Auto-follow
-          </button>
+          <button id="autofollow-btn" type="button" class="control-btn is-active" aria-pressed="true" data-tip="auto_follow">Auto-follow</button>
         </div>
 
-        <button id="demo-mode-btn" type="button" class="control-btn" aria-pressed="false" data-tip="demo_mode" title="Toggle synthetic demo dataset">
-          Demo
-        </button>
+        <button id="demo-mode-btn" type="button" class="control-btn" aria-pressed="false" data-tip="demo_mode">Demo</button>
+        <button id="tips-toggle-btn" type="button" class="control-btn is-active" aria-pressed="true" data-tip="tips_toggle">Tips</button>
 
-        <button id="tips-toggle-btn" type="button" class="control-btn is-active" aria-pressed="true" data-tip="tips_toggle" title="Toggle plain-English metric tooltips">
-          Tips
-        </button>
-
-        <button id="theme-toggle-btn" type="button" class="control-btn icon-only-btn" aria-label="Switch color theme" title="Toggle Light / Dark theme" data-tip="theme_toggle">
-          <svg id="theme-icon-sun" class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="4"></circle>
-            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41"></path>
+        <button id="theme-toggle-btn" type="button" class="control-btn icon-btn" aria-label="Switch color theme" title="Switch light or dark theme">
+          <svg id="theme-icon-sun" class="icon-svg" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <circle cx="8" cy="8" r="3.2" stroke="currentColor" stroke-width="1.6"/>
+            <path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1" stroke="currentColor" stroke-width="1.5" stroke-linecap="square"/>
           </svg>
-          <svg id="theme-icon-moon" class="icon-svg is-hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          <svg id="theme-icon-moon" class="icon-svg" viewBox="0 0 16 16" fill="none" aria-hidden="true" hidden>
+            <path d="M13.2 9.8A5.4 5.4 0 016.2 2.8a5.6 5.6 0 107 7z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
           </svg>
         </button>
 
-        <button id="export-menu-btn" type="button" class="control-btn btn-primary" aria-haspopup="menu" aria-expanded="false" data-tip="export_data">
-          <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-            <polyline points="7 10 12 15 17 10"></polyline>
-            <line x1="12" y1="15" x2="12" y2="3"></line>
+        <button id="export-btn" type="button" class="control-btn btn-accent" aria-haspopup="menu" aria-expanded="false" data-tip="local_export">
+          <svg class="icon-svg" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M8 2.5v7.5m0 0L5.2 7.2M8 10l2.8-2.8M2.5 12.5h11" stroke="currentColor" stroke-width="1.6" stroke-linecap="square"/>
           </svg>
           <span>Export</span>
         </button>
@@ -74,302 +62,351 @@
     </div>
   </header>
 
-  <!-- MAIN 3-VIEW CONSOLE -->
-  <main id="main-console" class="console-shell">
-    <div id="global-banner" class="inline-banner is-hidden" role="alert"></div>
+  <section id="signal-band" class="signal-band" aria-label="Session wayfinding status">
+    <div id="signal-band-live" class="signal-band-inner">
+      <div class="signal-cell signal-identity">
+        <div class="signal-title-row">
+          <span id="signal-pictogram" class="pictogram-box" aria-hidden="true">
+            <svg viewBox="0 0 16 16" fill="none">
+              <path d="M3 8h10m0 0L9.2 4.2M13 8l-3.8 3.8" stroke="currentColor" stroke-width="2" stroke-linecap="square"/>
+            </svg>
+          </span>
+          <span id="signal-clearance-pill" class="clearance-pill" data-tip="clearance_status">CLEAR</span>
+          <h1 id="session-title" class="signal-heading">Waiting for local session</h1>
+        </div>
+        <div id="signal-reconciliation-line" class="signal-equation mono" data-tip="cost_reconciliation">Parent $0.000 + 0 subs $0.000 = $0.000</div>
+        <div id="signal-meta-line" class="signal-meta-line mono">
+          <span id="meta-model" data-tip="active_model">—</span>
+          <span aria-hidden="true">·</span>
+          <span id="meta-cwd" data-tip="workspace_cwd">—</span>
+          <span id="meta-branch-sep" aria-hidden="true" hidden>·</span>
+          <span id="meta-branch" hidden>—</span>
+          <span aria-hidden="true">·</span>
+          <span id="meta-provenance" data-tip="pricing_confidence">Measured Tokens</span>
+        </div>
+      </div>
 
-    <!-- ==================== VIEW 1: LIVE SESSION (/) ==================== -->
+      <div class="signal-cell" data-tip="session_cost_usd">
+        <div class="signal-label-row">
+          <span class="signal-label">Reconciled Cost</span>
+          <span id="kpi-cost-badge" class="signal-tag">Rate Card</span>
+        </div>
+        <div id="kpi-cost-value" class="signal-figure">$0.000</div>
+        <div id="kpi-cost-sub" class="signal-sub mono">Saved $0.000 via cache</div>
+      </div>
+
+      <div class="signal-cell" data-tip="context_cliff_200k">
+        <div class="signal-label-row">
+          <span class="signal-label">200K Cliff Fill</span>
+          <span id="kpi-cliff-badge" class="signal-tag">Healthy</span>
+        </div>
+        <div class="signal-figure-line">
+          <span id="kpi-cliff-value" class="signal-figure">0</span>
+          <span class="signal-unit mono">/ 200K</span>
+          <span id="kpi-cliff-pct" class="signal-pct mono">0%</span>
+        </div>
+        <div class="signal-track" aria-hidden="true">
+          <div id="kpi-cliff-bar" class="signal-track-fill" style="width:0%"></div>
+          <span class="signal-tick" style="left:75%"></span>
+          <span class="signal-tick is-crit" style="left:90%"></span>
+        </div>
+        <div id="kpi-cliff-sub" class="signal-sub mono">Peak 0 · 0 &gt;200K · 0 compact</div>
+      </div>
+
+      <div class="signal-cell" data-tip="warm_cache_hit">
+        <div class="signal-label-row">
+          <span class="signal-label">Warm Cache &amp; Tools</span>
+          <span id="kpi-cache-badge" class="signal-tag">—</span>
+        </div>
+        <div class="signal-figure-line">
+          <span id="kpi-cache-value" class="signal-figure">—</span>
+          <span id="kpi-errors-pill" class="signal-error-pill mono" hidden>0 err</span>
+        </div>
+        <div id="kpi-cache-sub" class="signal-sub mono">0 turns · 0 tool calls</div>
+      </div>
+    </div>
+
+    <div id="signal-band-history" class="signal-band-inner signal-band-compact" hidden>
+      <div class="signal-cell signal-identity">
+        <div class="signal-title-row">
+          <span class="pictogram-box" aria-hidden="true">
+            <svg viewBox="0 0 16 16" fill="none">
+              <path d="M2.5 12.5h11M4 10V6.5M8 10V3.5M12 10V5" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"/>
+            </svg>
+          </span>
+          <span class="clearance-pill">ARCHIVE</span>
+          <h1 class="signal-heading">Local Workstation History</h1>
+        </div>
+        <div id="history-subtitle" class="signal-equation mono">Local workstation transcript archive on 127.0.0.1</div>
+      </div>
+      <div class="signal-cell" data-tip="history_spend">
+        <div class="signal-label">Total Local Spend</div>
+        <div id="hist-kpi-spend" class="signal-figure">$0.00</div>
+        <div id="hist-kpi-daily" class="signal-sub mono">7D avg $0.00/day</div>
+      </div>
+      <div class="signal-cell" data-tip="history_sessions">
+        <div class="signal-label">Sessions Tracked</div>
+        <div id="hist-kpi-sessions" class="signal-figure">0</div>
+        <div id="hist-kpi-subagents" class="signal-sub mono">0 subagents · 0 turns</div>
+      </div>
+      <div class="signal-cell" data-tip="history_cache">
+        <div class="signal-label">Avg Warm Cache</div>
+        <div id="hist-kpi-cache" class="signal-figure">—</div>
+        <div id="hist-kpi-savings" class="signal-sub mono">Saved $0.00 via cache</div>
+      </div>
+    </div>
+
+    <div id="signal-band-diagnostics" class="signal-band-inner signal-band-compact" hidden>
+      <div class="signal-cell signal-identity">
+        <div class="signal-title-row">
+          <span class="pictogram-box" aria-hidden="true">
+            <svg viewBox="0 0 16 16" fill="none">
+              <path d="M8 2.2L3 4.4v3.4c0 3 2.1 5.2 5 6 2.9-.8 5-3 5-6V4.4L8 2.2z" stroke="currentColor" stroke-width="1.8"/>
+            </svg>
+          </span>
+          <span class="clearance-pill">DIAGNOSTICS</span>
+          <h1 class="signal-heading">Rate Card &amp; Context Doctor</h1>
+        </div>
+        <div class="signal-equation mono">Local pricing overrides, Turn-0 audit &amp; budget cap (127.0.0.1)</div>
+      </div>
+      <div class="signal-cell">
+        <div class="signal-label">Active Pricing Card</div>
+        <div id="diag-signal-pricing" class="signal-figure">Default</div>
+        <div class="signal-sub mono">200K surcharge cliff active</div>
+      </div>
+      <div class="signal-cell">
+        <div class="signal-label">Turn-0 Static Tax</div>
+        <div id="diag-signal-turn0" class="signal-figure">—</div>
+        <div id="diag-signal-grade" class="signal-sub mono">Auditing local rules &amp; MCP</div>
+      </div>
+      <div class="signal-cell">
+        <div class="signal-label">Session Budget Cap</div>
+        <div id="diag-signal-budget" class="signal-figure">Off</div>
+        <div class="signal-sub mono">Zero outbound telemetry</div>
+      </div>
+    </div>
+  </section>
+
+  <main id="app-main" class="app-main">
+    <!-- ==================== VIEW 1: LIVE SESSION ==================== -->
     <section id="view-live" class="view-section" aria-label="Live Session Telemetry">
-      <div class="session-context-bar">
-        <div class="session-title-wrap">
-          <h1 id="live-session-title" class="page-heading">Loading local session…</h1>
-          <div id="live-session-meta" class="meta-pills-row">
-            <span class="sub-meta-pill" id="live-model-pill">Model</span>
-            <span class="sub-meta-pill" id="live-workspace-pill">Workspace</span>
-            <span class="sub-meta-pill is-hidden" id="live-branch-pill"></span>
-            <span class="sub-meta-pill" id="live-provenance-pill" data-tip="pricing_confidence">Live</span>
+      <section id="empty-live-state" class="empty-panel" hidden>
+        <div class="empty-header">
+          <span class="pictogram-box is-lg" aria-hidden="true">
+            <svg viewBox="0 0 20 20" fill="none">
+              <path d="M3 10h14m0 0l-4.5-4.5M17 10l-4.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="square"/>
+            </svg>
+          </span>
+          <div>
+            <h2 class="empty-title">No local Antigravity transcripts found yet</h2>
+            <p class="empty-desc">Start an Antigravity session on this workstation and the Signal Band updates automatically via 1-second local SSE, or load synthetic demo telemetry for a client walkthrough.</p>
           </div>
         </div>
-        <div id="live-budget-pill" class="budget-inline is-hidden" data-tip="budget_guardrail"></div>
-      </div>
-
-      <!-- Empty / No Session State -->
-      <div id="live-empty-state" class="empty-panel is-hidden">
-        <h2 class="panel-heading">No local transcript selected</h2>
-        <p class="empty-copy">
-          Start an Antigravity agent session on this machine to watch live token, cache, and cost telemetry appear automatically, or switch on <strong>Demo</strong> mode in the top bar for a synthetic walkthrough.
-        </p>
         <div class="empty-actions">
-          <button id="empty-demo-btn" type="button" class="control-btn btn-primary">Open Synthetic Demo</button>
+          <button id="empty-open-demo-btn" type="button" class="btn-primary">Preview Synthetic Demo Mode</button>
+          <button id="empty-retry-btn" type="button" class="btn-secondary">Rescan Local Transcripts</button>
         </div>
-      </div>
+      </section>
 
-      <div id="live-content">
-        <!-- 4-KPI Executive Strip -->
-        <div class="kpi-strip" aria-label="Session key performance indicators">
-          <article class="kpi-cell" data-tip="context_fill">
-            <div class="kpi-header">
-              <span class="kpi-label">Context Fill vs 200K Cliff</span>
-              <span id="kpi-context-badge" class="badge badge-neutral">OK</span>
-            </div>
-            <div class="kpi-primary-row">
-              <span id="kpi-context-value" class="kpi-value mono">0 / 200K</span>
-              <span id="kpi-context-pct" class="kpi-unit mono">0.0%</span>
-            </div>
-            <div class="cliff-gauge" role="meter" aria-label="Context fill toward 200K cliff" aria-valuemin="0" aria-valuemax="200000" aria-valuenow="0" id="kpi-context-meter">
-              <div class="cliff-gauge-track">
-                <div id="kpi-context-bar" class="cliff-gauge-fill" style="width: 0%"></div>
-                <span class="cliff-tick cliff-tick-warn" style="left: 75%" title="150K Warning"></span>
-                <span class="cliff-tick cliff-tick-crit" style="left: 90%" title="180K Critical"></span>
+      <div id="live-content" class="live-grid">
+        <!-- LEFT PRIMARY WORKSPACE -->
+        <div class="live-primary">
+          <div id="inspected-agent-banner" class="agent-inspect-banner" hidden>
+            <div class="agent-inspect-copy">
+              <span class="pictogram-box is-sm" aria-hidden="true">
+                <svg viewBox="0 0 16 16" fill="none">
+                  <path d="M13 8H3m0 0l3.8-3.8M3 8l3.8 3.8" stroke="currentColor" stroke-width="2" stroke-linecap="square"/>
+                </svg>
+              </span>
+              <div>
+                <strong id="inspected-agent-title">Inspecting Subagent</strong>
+                <div id="inspected-agent-meta" class="mono muted-sm">—</div>
               </div>
             </div>
-            <div id="kpi-context-sub" class="kpi-sub mono">Peak 0 · 0 compactions</div>
-          </article>
-
-          <article class="kpi-cell" data-tip="warm_cache_hit">
-            <div class="kpi-header">
-              <span class="kpi-label">Warm Cache Hit %</span>
-              <span id="kpi-cache-badge" class="badge badge-neutral">Pending</span>
-            </div>
-            <div class="kpi-primary-row">
-              <span id="kpi-cache-value" class="kpi-value mono">0.0%</span>
-              <span id="kpi-cache-savings" class="kpi-delta mono">Saved $0.00</span>
-            </div>
-            <div id="kpi-cache-sub" class="kpi-sub mono">Overall 0.0% · 0 cold misses</div>
-          </article>
-
-          <article class="kpi-cell" data-tip="session_cost">
-            <div class="kpi-header">
-              <span class="kpi-label">Session Cost USD</span>
-              <span id="kpi-cost-badge" class="badge badge-neutral" data-tip="pricing_confidence">Exact</span>
-            </div>
-            <div class="kpi-primary-row">
-              <span id="kpi-cost-value" class="kpi-value mono">$0.00</span>
-              <span id="kpi-cost-tier" class="kpi-unit">Tier</span>
-            </div>
-            <div id="kpi-cost-sub" class="kpi-sub mono">List baseline $0.00</div>
-          </article>
-
-          <article class="kpi-cell" data-tip="turns_subagents">
-            <div class="kpi-header">
-              <span class="kpi-label">Turns &amp; Subagents</span>
-              <span id="kpi-grade-badge" class="badge badge-neutral" data-tip="governance_score">Grade N/A</span>
-            </div>
-            <div class="kpi-primary-row">
-              <span id="kpi-turns-value" class="kpi-value mono">0</span>
-              <span id="kpi-subagents-unit" class="kpi-unit mono">0 subagents</span>
-            </div>
-            <div id="kpi-turns-sub" class="kpi-sub mono">0 tool calls · 0 errors</div>
-          </article>
-        </div>
-
-        <!-- Turn-by-Turn Context & Cache Timeline -->
-        <section class="panel" aria-labelledby="timeline-heading">
-          <div class="panel-header">
-            <div class="panel-title-group">
-              <h2 id="timeline-heading" class="panel-heading" data-tip="turn_timeline">Turn-by-Turn Context &amp; Cache Timeline</h2>
-              <div class="chart-legend" aria-label="Chart legend">
-                <span class="legend-item" data-tip="cached_prompt_tokens"><i class="swatch swatch-cache"></i>Cached Prompt</span>
-                <span class="legend-item" data-tip="new_input_tokens"><i class="swatch swatch-input"></i>Uncached Input</span>
-                <span class="legend-item" data-tip="cliff_threshold"><i class="swatch swatch-cliff"></i>200K Cliff</span>
-              </div>
-            </div>
-            <div id="timeline-readout" class="chart-readout mono" aria-live="polite">
-              Hover any turn to inspect exact tokens, cache rate, and USD cost.
-            </div>
+            <button id="back-to-parent-btn" type="button" class="btn-primary btn-sm">Return to Parent Session</button>
           </div>
-          <div id="timeline-chart-container" class="chart-frame"></div>
-        </section>
 
-        <!-- 2-Column Reference Grid -->
-        <div class="ref-grid">
-          <!-- Left: Context Breakdown & Waste Signals -->
-          <section class="panel" aria-labelledby="breakdown-heading">
+          <section class="panel" aria-label="Turn-by-Turn Context and Cache Profile">
             <div class="panel-header">
-              <h2 id="breakdown-heading" class="panel-heading" data-tip="context_breakdown">Context Breakdown &amp; Waste Signals</h2>
-              <span id="waste-total-pill" class="badge badge-neutral mono" data-tip="waste_ledger">Waste $0.00</span>
+              <div class="panel-title-group">
+                <h2 id="timeline-heading" class="panel-title" data-tip="turn_timeline">Turn-by-Turn Context &amp; Cache Profile</h2>
+                <div class="chart-legend" aria-hidden="true">
+                  <span class="legend-item"><i class="swatch swatch-cache"></i>Cached Prompt</span>
+                  <span class="legend-item"><i class="swatch swatch-input"></i>Uncached Input</span>
+                  <span class="legend-item"><i class="swatch swatch-cliff"></i>200K Cliff</span>
+                </div>
+              </div>
+              <div id="timeline-hover-readout" class="hover-readout mono" aria-live="polite">Hover or focus any turn to inspect exact measured tokens</div>
             </div>
-
-            <div id="context-bar-stacked" class="stacked-bar" aria-label="Context token composition"></div>
-            <div id="context-categories-list" class="breakdown-list"></div>
-
-            <div class="subsection-divider">
-              <h3 class="subsection-heading" data-tip="waste_signals">Waste Signals &amp; Diagnostics</h3>
-            </div>
-            <div id="waste-signals-summary" class="signal-metrics-row"></div>
-            <div id="diagnostics-list" class="signals-list"></div>
-            <button id="diagnostics-expand-btn" type="button" class="text-action-btn is-hidden">Show all signals</button>
+            <div id="timeline-chart-container" class="chart-canvas" role="img" aria-label="Stacked context tokens per turn"></div>
           </section>
 
-          <!-- Right: Tools & Subagent Rollup -->
-          <section class="panel" aria-labelledby="tools-heading">
-            <div class="panel-header">
-              <h2 id="tools-heading" class="panel-heading" data-tip="tool_rollup">Tools &amp; Subagent Rollup</h2>
-              <span id="tools-summary-pill" class="badge badge-neutral mono">0 calls</span>
-            </div>
+          <section class="panel" aria-label="Verifiable Turn Ledger">
+            <details id="turn-ledger-details" class="disclosure" open>
+              <summary class="disclosure-summary">
+                <div class="disclosure-left">
+                  <svg class="disclosure-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M6 4l4 4-4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"/>
+                  </svg>
+                  <h2 id="turn-ledger-heading" class="panel-title" data-tip="turn_ledger">Verifiable Turn Ledger</h2>
+                  <span class="provenance-tag is-measured" data-tip="measured_vs_estimated">Measured Tokens</span>
+                </div>
+                <span id="turn-ledger-count" class="panel-badge mono">0 turns</span>
+              </summary>
+              <div class="ledger-body">
+                <div class="table-scroll has-mobile-hint">
+                  <table class="data-table">
+                    <thead>
+                      <tr>
+                        <th>Turn</th>
+                        <th>Model</th>
+                        <th class="num" data-tip="turn_cache">Cached</th>
+                        <th class="num" data-tip="turn_input">New In</th>
+                        <th class="num" data-tip="turn_output">Output</th>
+                        <th class="num">Prompt</th>
+                        <th class="num">Cache %</th>
+                        <th class="num" data-tip="turn_cost">Rate-Card USD</th>
+                        <th>Flags</th>
+                      </tr>
+                    </thead>
+                    <tbody id="turn-ledger-tbody"></tbody>
+                    <tfoot id="turn-ledger-tfoot"></tfoot>
+                  </table>
+                </div>
+              </div>
+            </details>
+          </section>
 
-            <div class="table-wrap">
-              <table class="data-table" id="tools-table">
+          <section class="panel" aria-label="Exact Measured Tokens by Model">
+            <div class="panel-header">
+              <div class="panel-title-group">
+                <h2 class="panel-title" data-tip="model_breakdown">Measured Tokens by Model</h2>
+                <span class="provenance-tag is-measured">Exact Transcript Sums</span>
+              </div>
+              <span id="model-breakdown-badge" class="panel-badge mono">0 models</span>
+            </div>
+            <div class="table-scroll has-mobile-hint">
+              <table class="data-table">
                 <thead>
                   <tr>
-                    <th scope="col" data-tip="tool_name">Tool</th>
-                    <th scope="col" class="num" data-tip="tool_calls">Calls</th>
-                    <th scope="col" class="num" data-tip="tool_errors">Err</th>
-                    <th scope="col" class="num" data-tip="tool_output">Output</th>
-                    <th scope="col" class="num" data-tip="tool_carry_cost">Carry $</th>
+                    <th>Model</th>
+                    <th>Tier</th>
+                    <th>Confidence</th>
+                    <th class="num">Turns</th>
+                    <th class="num">&gt;200K</th>
+                    <th class="num">Cached</th>
+                    <th class="num">New In</th>
+                    <th class="num">Output</th>
+                    <th class="num">Rate-Card USD</th>
+                  </tr>
+                </thead>
+                <tbody id="model-breakdown-tbody"></tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+
+        <!-- RIGHT RECONCILIATION & DIAGNOSTICS RAIL -->
+        <div class="live-rail">
+          <section class="panel panel-gate" aria-label="Agent Reconciliation Gate">
+            <div class="panel-header">
+              <div class="panel-title-group">
+                <h2 class="panel-title" data-tip="agent_reconciliation_gate">Agent Reconciliation Gate</h2>
+                <span class="provenance-tag is-measured">Click to Inspect</span>
+              </div>
+              <span id="gate-total-badge" class="panel-badge mono">100%</span>
+            </div>
+            <div id="agent-gate-list" class="agent-gate-list" role="list"></div>
+            <div id="agent-gate-footer" class="agent-gate-footer mono"></div>
+          </section>
+
+          <section class="panel" aria-label="Context Breakdown and Waste Signals">
+            <div class="panel-header">
+              <div class="panel-title-group">
+                <h2 class="panel-title" data-tip="context_breakdown">Context Breakdown &amp; Waste</h2>
+                <span class="provenance-tag is-estimated" data-tip="measured_vs_estimated">Estimated · Byte Ratio</span>
+              </div>
+              <span id="waste-total-badge" class="panel-badge is-warn mono" data-tip="avoidable_waste">Waste $0.000</span>
+            </div>
+            <div id="context-bar-strip" class="stacked-strip" aria-hidden="true"></div>
+            <div id="context-categories-list" class="category-list"></div>
+            <div class="divider-line"></div>
+            <div class="subpanel-header">
+              <h3 class="subpanel-title" data-tip="waste_signals">Waste Signals</h3>
+              <button id="waste-expand-btn" type="button" class="link-btn" hidden>Show all</button>
+            </div>
+            <div id="waste-signals-list" class="signal-list"></div>
+          </section>
+
+          <section class="panel" aria-label="Tools Breakdown">
+            <div class="panel-header">
+              <h2 class="panel-title" data-tip="tools_breakdown">Tools &amp; Reliability</h2>
+              <span id="tools-count-badge" class="panel-badge mono">0 calls</span>
+            </div>
+            <div class="table-scroll">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Tool</th>
+                    <th class="num">Calls</th>
+                    <th class="num">Err</th>
+                    <th class="num">Output</th>
+                    <th class="num" data-tip="carry_cost">Carry $</th>
                   </tr>
                 </thead>
                 <tbody id="tools-tbody"></tbody>
               </table>
             </div>
-            <button id="tools-expand-btn" type="button" class="text-action-btn is-hidden">Show all tools</button>
-
-            <div class="subsection-divider">
-              <h3 class="subsection-heading" data-tip="subagent_rollup">Subagent Rollup</h3>
-              <span id="subagents-cost-pill" class="mono muted-text"></span>
-            </div>
-            <div id="subagents-container"></div>
+            <button id="tools-expand-btn" type="button" class="link-btn mt-8" hidden>Show all tools</button>
           </section>
         </div>
-
-        <!-- Collapsible Turn Ledger -->
-        <details id="turn-ledger-details" class="panel ledger-panel">
-          <summary class="ledger-summary">
-            <div class="ledger-summary-left">
-              <svg class="chevron-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polyline points="9 18 15 12 9 6"></polyline>
-              </svg>
-              <span class="panel-heading" data-tip="turn_ledger">Verifiable Turn Ledger</span>
-              <span id="turn-ledger-count" class="badge badge-neutral mono">0 turns</span>
-            </div>
-            <span class="muted-text ledger-hint">Expand to audit exact per-turn input, cache, output, and USD math</span>
-          </summary>
-          <div class="ledger-body">
-            <div class="table-wrap">
-              <table class="data-table" id="turn-ledger-table">
-                <thead>
-                  <tr>
-                    <th scope="col" class="num" data-tip="turn_index">Turn</th>
-                    <th scope="col" data-tip="turn_model">Model &amp; Tier</th>
-                    <th scope="col" class="num" data-tip="new_input_tokens">New Input</th>
-                    <th scope="col" class="num" data-tip="cached_prompt_tokens">Cache Read</th>
-                    <th scope="col" class="num" data-tip="prompt_tokens">Prompt Total</th>
-                    <th scope="col" class="num" data-tip="turn_cache_pct">Cache %</th>
-                    <th scope="col" class="num" data-tip="output_tokens">Output</th>
-                    <th scope="col" class="num" data-tip="turn_cost">Turn Cost</th>
-                    <th scope="col" class="num" data-tip="cumulative_cost">Cumulative</th>
-                    <th scope="col" data-tip="turn_flags">Flags</th>
-                  </tr>
-                </thead>
-                <tbody id="turn-ledger-tbody"></tbody>
-              </table>
-            </div>
-          </div>
-        </details>
       </div>
     </section>
 
-    <!-- ==================== VIEW 2: LOCAL HISTORY (/history) ==================== -->
-    <section id="view-history" class="view-section is-hidden" aria-label="Local Session History">
-      <div class="view-header-row">
-        <div class="session-title-wrap">
-          <h1 class="page-heading">Local History</h1>
-          <p class="view-subtitle">Aggregated local transcript ledger across workspaces on this machine.</p>
+    <!-- ==================== VIEW 2: LOCAL HISTORY ==================== -->
+    <section id="view-history" class="view-section" aria-label="Local Session History" hidden>
+      <div class="history-toolbar">
+        <div class="segmented" role="group" aria-label="History time window">
+          <button type="button" class="seg-btn is-active" data-window="7d" aria-pressed="true">7D</button>
+          <button type="button" class="seg-btn" data-window="30d" aria-pressed="false">30D</button>
+          <button type="button" class="seg-btn" data-window="all" aria-pressed="false">All Indexed</button>
         </div>
-        <div class="segmented-control" role="group" aria-label="Time window" data-tip="history_window">
-          <button type="button" class="seg-btn" data-window="7d" aria-pressed="false">7D</button>
-          <button type="button" class="seg-btn is-active" data-window="30d" aria-pressed="true">30D</button>
-          <button type="button" class="seg-btn" data-window="all" aria-pressed="false">All</button>
+        <div class="history-search-wrap">
+          <label for="history-search" class="sr-only">Filter local sessions</label>
+          <input id="history-search" type="search" class="control-input" placeholder="Filter by title, workspace, or model...">
         </div>
       </div>
 
-      <!-- 4 Summary KPIs -->
-      <div class="kpi-strip">
-        <article class="kpi-cell" data-tip="history_total_spend">
-          <div class="kpi-header">
-            <span class="kpi-label">Total Local Spend</span>
-            <span id="hist-window-badge" class="badge badge-neutral">30D</span>
-          </div>
-          <div class="kpi-primary-row">
-            <span id="hist-spend-value" class="kpi-value mono">$0.00</span>
-            <span id="hist-burn-rate" class="kpi-unit mono">$0.00/day</span>
-          </div>
-          <div id="hist-spend-sub" class="kpi-sub mono">List baseline $0.00</div>
-        </article>
-
-        <article class="kpi-cell" data-tip="history_sessions">
-          <div class="kpi-header">
-            <span class="kpi-label">Sessions</span>
-          </div>
-          <div class="kpi-primary-row">
-            <span id="hist-sessions-value" class="kpi-value mono">0</span>
-            <span id="hist-subagents-unit" class="kpi-unit mono">0 subagents</span>
-          </div>
-          <div id="hist-sessions-sub" class="kpi-sub mono">0 generations · 0 tool calls</div>
-        </article>
-
-        <article class="kpi-cell" data-tip="history_avg_cache">
-          <div class="kpi-header">
-            <span class="kpi-label">Avg Warm Cache %</span>
-          </div>
-          <div class="kpi-primary-row">
-            <span id="hist-cache-value" class="kpi-value mono">0.0%</span>
-          </div>
-          <div id="hist-cache-sub" class="kpi-sub mono">Overall hit rate 0.0%</div>
-        </article>
-
-        <article class="kpi-cell" data-tip="history_cache_savings">
-          <div class="kpi-header">
-            <span class="kpi-label">Cache Savings</span>
-            <span id="hist-savings-pct" class="badge badge-ok mono">0%</span>
-          </div>
-          <div class="kpi-primary-row">
-            <span id="hist-savings-value" class="kpi-value mono">$0.00</span>
-          </div>
-          <div id="hist-savings-sub" class="kpi-sub mono">Saved vs uncached list price</div>
-        </article>
-      </div>
-
-      <!-- Daily Spend & Cache Trend SVG Chart -->
-      <section class="panel" aria-labelledby="history-trend-heading">
+      <section class="panel" aria-label="Daily Spend and Cache Trend">
         <div class="panel-header">
           <div class="panel-title-group">
-            <h2 id="history-trend-heading" class="panel-heading" data-tip="daily_spend_trend">Daily Spend &amp; Cache Trend</h2>
-            <div class="chart-legend">
-              <span class="legend-item"><i class="swatch swatch-input"></i>Spend USD</span>
+            <h2 class="panel-title" data-tip="daily_trend">Daily Spend &amp; Cache Trend</h2>
+            <div class="chart-legend" aria-hidden="true">
+              <span class="legend-item"><i class="swatch swatch-input"></i>Daily USD</span>
               <span class="legend-item"><i class="swatch swatch-cache"></i>Cache Hit %</span>
             </div>
           </div>
-          <div id="history-trend-readout" class="chart-readout mono" aria-live="polite">
-            Hover any day to inspect local spend, savings, and cache efficiency.
-          </div>
+          <div id="history-hover-readout" class="hover-readout mono" aria-live="polite">Hover any day to inspect daily spend &amp; cache efficiency</div>
         </div>
-        <div id="history-trend-container" class="chart-frame"></div>
+        <div id="history-chart-container" class="chart-canvas" role="img" aria-label="Daily local spend and cache hit trend"></div>
       </section>
 
-      <!-- Local Sessions Table -->
-      <section class="panel" aria-labelledby="history-sessions-heading">
+      <section class="panel" aria-label="Local Sessions Table">
         <div class="panel-header">
-          <div class="panel-title-group">
-            <h2 id="history-sessions-heading" class="panel-heading" data-tip="local_sessions_table">Local Sessions</h2>
-            <span id="history-sessions-count" class="badge badge-neutral mono">0</span>
-          </div>
-          <div class="table-search-wrap">
-            <label for="history-search-input" class="sr-only">Filter sessions</label>
-            <input id="history-search-input" type="search" class="control-input" placeholder="Filter by title, workspace, model, branch…" autocomplete="off" />
-          </div>
+          <h2 class="panel-title" data-tip="history_table">Indexed Local Sessions</h2>
+          <span id="history-session-count" class="panel-badge mono">0 sessions</span>
         </div>
-        <div class="table-wrap">
-          <table class="data-table is-clickable" id="history-sessions-table">
+        <div class="table-scroll">
+          <table class="data-table is-interactive">
             <thead>
               <tr>
-                <th scope="col">Session &amp; Workspace</th>
-                <th scope="col">Model</th>
-                <th scope="col" class="num">Turns</th>
-                <th scope="col" class="num">Prompt Tokens</th>
-                <th scope="col" class="num">Cache %</th>
-                <th scope="col" class="num">Spend USD</th>
-                <th scope="col" class="num">Grade</th>
+                <th>Session</th>
+                <th>Workspace</th>
+                <th>Model</th>
+                <th class="num">Turns</th>
+                <th class="num">Cache %</th>
+                <th class="num">Cost USD</th>
+                <th class="num">Updated</th>
               </tr>
             </thead>
             <tbody id="history-sessions-tbody"></tbody>
@@ -377,69 +414,73 @@
         </div>
       </section>
 
-      <!-- Workspaces & Model Tier Mix -->
-      <div class="ref-grid">
-        <section class="panel" aria-labelledby="workspaces-heading">
+      <div class="two-col-grid">
+        <section class="panel" aria-label="Workspaces Breakdown">
           <div class="panel-header">
-            <h2 id="workspaces-heading" class="panel-heading" data-tip="workspaces_mix">Workspaces</h2>
+            <h2 class="panel-title" data-tip="workspaces_mix">Workspaces</h2>
           </div>
-          <div class="table-wrap">
-            <table class="data-table" id="workspaces-table">
+          <div class="table-scroll">
+            <table class="data-table">
               <thead>
                 <tr>
-                  <th scope="col">Workspace</th>
-                  <th scope="col" class="num">Sessions</th>
-                  <th scope="col" class="num">Cache %</th>
-                  <th scope="col" class="num">Spend USD</th>
+                  <th>Directory</th>
+                  <th class="num">Sessions</th>
+                  <th class="num">Cache %</th>
+                  <th class="num">Spend</th>
                 </tr>
               </thead>
-              <tbody id="workspaces-tbody"></tbody>
+              <tbody id="history-workspaces-tbody"></tbody>
             </table>
           </div>
         </section>
 
-        <section class="panel" aria-labelledby="model-tiers-heading">
+        <section class="panel" aria-label="Model Tier Mix">
           <div class="panel-header">
-            <h2 id="model-tiers-heading" class="panel-heading" data-tip="model_tier_mix">Model Tier Mix</h2>
+            <h2 class="panel-title" data-tip="model_tier_mix">Model Tier Mix</h2>
           </div>
-          <div id="model-tiers-container"></div>
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Tier</th>
+                  <th class="num">Turns</th>
+                  <th class="num">Share</th>
+                  <th class="num">Spend</th>
+                </tr>
+              </thead>
+              <tbody id="history-tiers-tbody"></tbody>
+            </table>
+          </div>
         </section>
       </div>
     </section>
 
-    <!-- ==================== VIEW 3: RATE CARD & DOCTOR (/diagnostics) ==================== -->
-    <section id="view-diagnostics" class="view-section is-hidden" aria-label="Rate Card and Context Doctor">
-      <div class="view-header-row">
-        <div class="session-title-wrap">
-          <h1 class="page-heading">Rate Card &amp; Doctor</h1>
-          <p class="view-subtitle">Customize local USD rate cards, audit Turn-0 static context tax, and set local budget guardrails.</p>
-        </div>
-      </div>
-
-      <!-- Local Pricing Rate Card -->
-      <section class="panel" aria-labelledby="rate-card-heading">
+    <!-- ==================== VIEW 3: RATE CARD & DOCTOR ==================== -->
+    <section id="view-diagnostics" class="view-section" aria-label="Rate Card and Context Doctor" hidden>
+      <section class="panel" aria-label="Local Pricing Rate Card">
         <div class="panel-header">
-          <div class="panel-title-group">
-            <h2 id="rate-card-heading" class="panel-heading" data-tip="pricing_rate_card">Local Pricing Rate Card (USD per 1M Tokens)</h2>
-            <span id="pricing-override-badge" class="badge badge-neutral">Default Rates</span>
+          <div>
+            <h2 class="panel-title" data-tip="pricing_rate_card">Local Pricing Rate Card (USD per 1M Tokens)</h2>
+            <p class="panel-desc">Saved locally to <code>pricing.json</code>. Saving immediately recalculates every displayed USD figure across Live Session and History.</p>
           </div>
           <div class="panel-actions">
-            <span id="pricing-status-msg" class="inline-status" aria-live="polite"></span>
-            <button id="pricing-reset-btn" type="button" class="control-btn">Reset to Defaults</button>
-            <button id="pricing-save-btn" type="button" class="control-btn btn-primary">Save &amp; Recalculate</button>
+            <span id="pricing-status-badge" class="panel-badge">Default Rates</span>
+            <button id="pricing-reset-btn" type="button" class="btn-secondary">Reset Defaults</button>
+            <button id="pricing-save-btn" type="button" class="btn-primary">Save Rate Card</button>
           </div>
         </div>
-        <div class="table-wrap">
-          <table class="data-table rate-card-table" id="pricing-table">
+        <div id="pricing-feedback" class="inline-feedback" role="status" aria-live="polite" hidden></div>
+        <div class="table-scroll">
+          <table class="data-table rate-table">
             <thead>
               <tr>
-                <th scope="col">Tier</th>
-                <th scope="col" class="num" data-tip="rate_input">Input (&le;200K)</th>
-                <th scope="col" class="num" data-tip="rate_cache_read">Cache Read (&le;200K)</th>
-                <th scope="col" class="num" data-tip="rate_output">Output (&le;200K)</th>
-                <th scope="col" class="num" data-tip="rate_long_input">Long Input (&gt;200K)</th>
-                <th scope="col" class="num" data-tip="rate_long_cache">Long Cache (&gt;200K)</th>
-                <th scope="col" class="num" data-tip="rate_long_output">Long Output (&gt;200K)</th>
+                <th>Model Tier</th>
+                <th class="num">Input / 1M</th>
+                <th class="num">Cache Read / 1M</th>
+                <th class="num">Output / 1M</th>
+                <th class="num">&gt;200K Input</th>
+                <th class="num">&gt;200K Cache</th>
+                <th class="num">&gt;200K Output</th>
               </tr>
             </thead>
             <tbody id="pricing-tbody"></tbody>
@@ -447,193 +488,183 @@
         </div>
       </section>
 
-      <!-- Turn-0 Context Tax Doctor -->
-      <section class="panel" aria-labelledby="doctor-heading">
-        <div class="panel-header">
-          <div class="panel-title-group">
-            <h2 id="doctor-heading" class="panel-heading" data-tip="turn0_doctor">Turn-0 Context Tax Doctor</h2>
-            <span id="doctor-grade-badge" class="badge badge-neutral">Grade N/A</span>
-          </div>
-          <button id="doctor-refresh-btn" type="button" class="control-btn">Re-scan Workspace</button>
-        </div>
-
-        <div class="doctor-summary-bar">
-          <div class="doctor-gauge-block">
-            <div class="doctor-gauge-labels">
-              <span class="kpi-label" data-tip="turn0_budget">Estimated Turn-0 Overhead vs 20K Budget</span>
-              <span id="doctor-tokens-label" class="mono">0 / 20,000 tok</span>
+      <div class="two-col-grid">
+        <section class="panel" aria-label="Turn-0 Context Tax Doctor">
+          <div class="panel-header">
+            <h2 class="panel-title" data-tip="turn0_doctor">Turn-0 Context Tax Doctor</h2>
+            <div class="panel-actions">
+              <span id="doctor-grade-badge" class="panel-badge mono">Grade —</span>
+              <button id="doctor-refresh-btn" type="button" class="btn-secondary btn-sm">Re-scan</button>
             </div>
-            <div class="cliff-gauge" role="meter" aria-label="Turn-0 static context budget" aria-valuemin="0" aria-valuemax="20000" aria-valuenow="0" id="doctor-budget-meter">
-              <div class="cliff-gauge-track">
-                <div id="doctor-budget-bar" class="cliff-gauge-fill" style="width: 0%"></div>
+          </div>
+          <div class="doctor-summary-row">
+            <div>
+              <div class="metric-label-sm">Estimated Static Turn-0 Overhead</div>
+              <div class="doctor-big mono"><span id="doctor-total-tokens">—</span> <span class="muted-sm">tokens</span></div>
+            </div>
+            <div class="doctor-budget-meta mono">
+              <span id="doctor-rules-budget">Rules: — / 20K</span>
+              <span id="doctor-cliff-share">Cliff headroom used: —</span>
+            </div>
+          </div>
+          <div class="signal-track is-surface" aria-hidden="true">
+            <div id="doctor-budget-bar" class="signal-track-fill" style="width:0%"></div>
+          </div>
+          <div id="doctor-breakdown-grid" class="doctor-mini-grid"></div>
+          <div id="doctor-remediations" class="signal-list mt-12"></div>
+          <details id="doctor-inventory-details" class="disclosure mt-12">
+            <summary class="disclosure-summary compact-summary">
+              <div class="disclosure-left">
+                <svg class="disclosure-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M6 4l4 4-4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"/>
+                </svg>
+                <span class="subpanel-title">Scanned Rules, Skills &amp; MCP Servers</span>
               </div>
+              <span id="doctor-inventory-count" class="panel-badge mono">0 items</span>
+            </summary>
+            <div id="doctor-inventory-body" class="inventory-list"></div>
+          </details>
+        </section>
+
+        <div class="stack-col">
+          <section class="panel" aria-label="Local Session Budget Guardrail">
+            <div class="panel-header">
+              <h2 class="panel-title" data-tip="budget_guardrail">Local Session Budget Guardrail</h2>
+              <span id="budget-status-badge" class="panel-badge">Off</span>
             </div>
-            <div id="doctor-sub-meta" class="kpi-sub mono">Cliff headroom consumed 0% · 30-turn warm carry $0.00</div>
+            <form id="budget-form" class="budget-form">
+              <label class="checkbox-row">
+                <input id="budget-enabled" type="checkbox">
+                <span>Enable local session spend cap warning</span>
+              </label>
+              <div class="form-row">
+                <label for="budget-max-usd" class="field-label">Max Session USD</label>
+                <input id="budget-max-usd" type="number" step="0.25" min="0.25" class="control-input mono" placeholder="5.00">
+              </div>
+              <label class="checkbox-row">
+                <input id="budget-cliff-enabled" type="checkbox">
+                <span>Warn before crossing 200K pricing cliff</span>
+              </label>
+              <div class="form-row">
+                <label for="budget-cliff-tokens" class="field-label">Cliff Alert Threshold (tokens)</label>
+                <input id="budget-cliff-tokens" type="number" step="5000" min="50000" max="200000" class="control-input mono" placeholder="180000">
+              </div>
+              <div class="form-actions">
+                <button id="budget-save-btn" type="submit" class="btn-primary">Save Guardrail</button>
+                <span id="budget-feedback" class="inline-feedback-text" role="status" aria-live="polite"></span>
+              </div>
+            </form>
+          </section>
+
+          <section class="panel privacy-panel" aria-label="Local Privacy and Accuracy Verification">
+            <div class="panel-header">
+              <h2 class="panel-title" data-tip="privacy_verification">Local Privacy &amp; Math Transparency</h2>
+              <span class="provenance-tag is-measured">Zero Egress</span>
+            </div>
+            <ul class="privacy-list">
+              <li><strong>Loopback-only runtime:</strong> Strictly bound to <code>127.0.0.1</code> with zero external network calls, zero CDN scripts, and zero cloud sync.</li>
+              <li><strong>Measured vs. Estimated separation:</strong> Input, cached-read, and output token counts come verbatim from local <code>transcript_full.jsonl</code>; context attribution is explicitly labeled <code>Estimated</code>.</li>
+              <li><strong>Deterministic cost equation:</strong> <code>Parent + Subagents = Session Total</code>, computed from exact transcript tokens multiplied by your local <code>pricing.json</code> rate card.</li>
+              <li><strong>Sanitized local exports:</strong> Exported Markdown, JSON, and CSV reports automatically redact tokens, keys, emails, and home paths with zero raw prompts.</li>
+            </ul>
+          </section>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== COMPACT SIDEBAR HUD (/hud) ==================== -->
+    <section id="view-hud" class="hud-shell" aria-label="Compact Live Session HUD" hidden>
+      <div class="hud-topbar">
+        <div class="hud-brand">
+          <img src="/logo.svg" alt="" width="18" height="18">
+          <span class="hud-brand-name">Tracer</span>
+          <span id="hud-status-pill" class="hud-status-pill is-connecting">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span id="hud-status-text">Live</span>
+          </span>
+        </div>
+        <button id="hud-theme-btn" type="button" class="hud-icon-btn" aria-label="Toggle theme" title="Toggle light or dark theme">
+          <svg class="icon-svg" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.6"/>
+            <path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="square"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="hud-signal-band" data-tip="context_cliff_200k">
+        <div class="hud-band-top">
+          <span class="pictogram-box is-sm" aria-hidden="true">
+            <svg viewBox="0 0 16 16" fill="none">
+              <path d="M3 8h10m0 0L9.2 4.2M13 8l-3.8 3.8" stroke="currentColor" stroke-width="2" stroke-linecap="square"/>
+            </svg>
+          </span>
+          <span id="hud-clearance-pill" class="clearance-pill is-sm">CLEAR</span>
+          <span id="hud-model" class="hud-model-tag mono">—</span>
+        </div>
+        <div id="hud-session-title" class="hud-title">Waiting for local session</div>
+        <div class="hud-cliff-big mono">
+          <span id="hud-cliff-value">0</span>
+          <span class="hud-cliff-denom">/ 200K</span>
+          <span id="hud-cliff-pct" class="hud-cliff-pct">0%</span>
+        </div>
+        <div class="signal-track" aria-hidden="true">
+          <div id="hud-cliff-bar" class="signal-track-fill" style="width:0%"></div>
+          <span class="signal-tick" style="left:75%"></span>
+          <span class="signal-tick is-crit" style="left:90%"></span>
+        </div>
+        <div id="hud-cliff-meta" class="hud-band-sub mono">Tree peak 0 · 0 compact</div>
+      </div>
+
+      <div class="hud-body">
+        <div class="hud-kpi-grid">
+          <div class="hud-tile" data-tip="session_cost_usd">
+            <div class="hud-tile-label">Total USD</div>
+            <div id="hud-cost" class="hud-tile-val mono">$0.00</div>
           </div>
-          <div id="doctor-breakdown-tiles" class="doctor-tiles"></div>
+          <div class="hud-tile" data-tip="warm_cache_hit">
+            <div class="hud-tile-label">Cache %</div>
+            <div id="hud-cache" class="hud-tile-val mono">—</div>
+          </div>
+          <div class="hud-tile" data-tip="turns_subagents">
+            <div class="hud-tile-label">Turns</div>
+            <div id="hud-turns" class="hud-tile-val mono">0</div>
+          </div>
         </div>
 
-        <div id="doctor-remediations-wrap" class="doctor-remediations"></div>
+        <div id="hud-reconcile-line" class="hud-reconcile mono">Parent $0.00 + 0 subs $0.00</div>
 
-        <details id="doctor-inventory-details" class="nested-disclosure">
-          <summary class="nested-summary">Inspect static rules, skills, plugins, and MCP schemas</summary>
-          <div id="doctor-inventory-body" class="doctor-inventory-grid"></div>
-        </details>
-      </section>
+        <div id="hud-signal-box" class="hud-signal">
+          <span class="hud-signal-dot" aria-hidden="true"></span>
+          <span id="hud-signal-text">Monitoring local transcripts on 127.0.0.1</span>
+        </div>
 
-      <!-- Bottom 2-Column: Local Budget Guardrail + Privacy & Accuracy Card -->
-      <div class="ref-grid">
-        <section class="panel" aria-labelledby="budget-heading">
-          <div class="panel-header">
-            <h2 id="budget-heading" class="panel-heading" data-tip="budget_guardrail">Local Budget Guardrail</h2>
-            <span id="budget-status-msg" class="inline-status" aria-live="polite"></span>
-          </div>
-          <form id="budget-form" class="form-grid">
-            <label class="checkbox-row">
-              <input id="budget-enabled" type="checkbox" />
-              <span>Enable local session USD spend guardrail</span>
-            </label>
-            <div class="field-row">
-              <label for="budget-max-usd" class="field-label" data-tip="budget_cap_usd">Max Session Spend (USD)</label>
-              <input id="budget-max-usd" type="number" step="0.25" min="0" class="control-input mono" placeholder="5.00" />
-            </div>
-            <label class="checkbox-row">
-              <input id="budget-ask-every" type="checkbox" />
-              <span>Prompt on every tool call once cap is exceeded</span>
-            </label>
-            <label class="checkbox-row">
-              <input id="budget-cliff-warn" type="checkbox" />
-              <span>Warn before crossing the 200K long-context pricing cliff</span>
-            </label>
-            <div class="field-row">
-              <label for="budget-cliff-tokens" class="field-label" data-tip="cliff_warn_tokens">Cliff Warning Threshold (Tokens)</label>
-              <input id="budget-cliff-tokens" type="number" step="5000" min="50000" max="200000" class="control-input mono" placeholder="180000" />
-            </div>
-            <div id="budget-active-watermark" class="watermark-box mono is-hidden"></div>
-            <div class="form-actions">
-              <button id="budget-save-btn" type="submit" class="control-btn btn-primary">Save Guardrail</button>
-            </div>
-          </form>
-        </section>
-
-        <section class="panel" aria-labelledby="privacy-heading">
-          <div class="panel-header">
-            <h2 id="privacy-heading" class="panel-heading" data-tip="local_privacy">Local Privacy &amp; Accuracy</h2>
-            <span class="badge badge-ok">Zero Egress</span>
-          </div>
-          <ul class="attestation-list">
-            <li>
-              <strong>100% Local Disk Reading</strong>
-              <span>Parses local Antigravity transcripts directly on <code>127.0.0.1</code> loopback without proxies or external agents.</span>
-            </li>
-            <li>
-              <strong>Zero Cloud Egress &amp; Offline-Ready</strong>
-              <span>No outbound HTTP calls, no telemetry shipping, and zero external CDN or font fetches in the embedded UI.</span>
-            </li>
-            <li>
-              <strong>Deterministic Token &amp; Cost Math</strong>
-              <span>Computes every turn's input, cache-read, output, and 200K surcharge directly from transcript usage records, labeling unmapped auto-routed models as <code>~Est</code>.</span>
-            </li>
-            <li>
-              <strong>Sanitized Local Exports</strong>
-              <span>Markdown, JSON, and CSV exports redact secrets, bearer tokens, emails, and home paths, and never include raw prompts.</span>
-            </li>
-          </ul>
-        </section>
+        <a id="hud-open-full" href="/" target="_blank" rel="noopener" class="btn-primary hud-open-btn">
+          <span>Open Full Console</span>
+          <svg class="icon-svg" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M3 8h10m0 0L9.2 4.2M13 8l-3.8 3.8" stroke="currentColor" stroke-width="1.8" stroke-linecap="square"/>
+          </svg>
+        </a>
       </div>
     </section>
   </main>
 
-  <!-- ==================== COMPACT SIDEBAR HUD (/hud or ?compact=1) ==================== -->
-  <aside id="compact-hud" class="compact-hud is-hidden" aria-label="Compact Telemetry HUD">
-    <div class="hud-top-row">
-      <div class="hud-brand">
-        <img src="/logo.svg" alt="" width="18" height="18" class="brand-logo" />
-        <span class="hud-brand-name">Tracer</span>
-        <span id="hud-status-pill" class="status-pill status-connecting hud-status" data-tip="live_freshness">
-          <span class="status-dot" aria-hidden="true"></span>
-          <span id="hud-status-text" class="status-text">Live</span>
-        </span>
-      </div>
-      <div class="hud-top-actions">
-        <button id="hud-theme-btn" type="button" class="control-btn icon-only-btn btn-xs" aria-label="Switch color theme" title="Toggle Light / Dark theme">
-          <svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="12" cy="12" r="4"></circle>
-            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2"></path>
-          </svg>
-        </button>
-      </div>
-    </div>
-
-    <div class="hud-session-row">
-      <div id="hud-session-title" class="hud-session-title" title="">Loading session…</div>
-      <div class="hud-session-meta">
-        <span id="hud-model-badge" class="sub-meta-pill">Model</span>
-        <span id="hud-confidence-badge" class="sub-meta-pill">Live</span>
-      </div>
-    </div>
-
-    <div class="hud-gauge-card" data-tip="context_fill">
-      <div class="hud-gauge-head">
-        <span class="hud-label">200K Context Fill</span>
-        <span id="hud-context-readout" class="mono hud-gauge-val">0 / 200K</span>
-      </div>
-      <div class="cliff-gauge">
-        <div class="cliff-gauge-track">
-          <div id="hud-context-bar" class="cliff-gauge-fill" style="width: 0%"></div>
-          <span class="cliff-tick cliff-tick-warn" style="left: 75%"></span>
-          <span class="cliff-tick cliff-tick-crit" style="left: 90%"></span>
-        </div>
-      </div>
-      <div id="hud-context-sub" class="hud-sub mono">Peak 0 · 0 compactions</div>
-    </div>
-
-    <div class="hud-kpi-grid">
-      <div class="hud-kpi-tile" data-tip="session_cost">
-        <span class="hud-label">Cost</span>
-        <span id="hud-cost-val" class="hud-tile-val mono">$0.00</span>
-      </div>
-      <div class="hud-kpi-tile" data-tip="warm_cache_hit">
-        <span class="hud-label">Cache %</span>
-        <span id="hud-cache-val" class="hud-tile-val mono">0%</span>
-      </div>
-      <div class="hud-kpi-tile" data-tip="turns_subagents">
-        <span class="hud-label">Turns</span>
-        <span id="hud-turns-val" class="hud-tile-val mono">0</span>
-      </div>
-    </div>
-
-    <div id="hud-signal-box" class="hud-signal-box">
-      <span id="hud-signal-dot" class="signal-dot" aria-hidden="true"></span>
-      <span id="hud-signal-text" class="hud-signal-text">Monitoring local transcript…</span>
-    </div>
-
-    <div class="hud-footer-actions">
-      <a id="hud-open-console-btn" href="/" target="_blank" rel="noopener" class="control-btn btn-primary hud-open-btn">
-        Open Full Console
-      </a>
-    </div>
-  </aside>
-
-  <!-- FLOATING EXPORT POPOVER (position: fixed so it escapes overflow containers) -->
-  <div id="export-menu" class="popover-menu is-hidden" role="menu" aria-label="Export sanitized local report">
-    <div class="popover-header">Sanitized Local Export</div>
+  <div id="export-menu" class="popover-menu" role="menu" aria-label="Export sanitized local report" hidden>
+    <div class="popover-heading">Sanitized Local Export (Zero Secrets)</div>
     <button type="button" class="popover-item" role="menuitem" data-export-format="markdown">
-      <span>Markdown Summary (.md)</span>
-      <span class="muted-text">Redacted</span>
+      <span>Markdown Summary</span>
+      <span class="popover-ext mono">.md</span>
     </button>
     <button type="button" class="popover-item" role="menuitem" data-export-format="json">
-      <span>Structured Ledger (.json)</span>
-      <span class="muted-text">Redacted</span>
+      <span>Structured Telemetry</span>
+      <span class="popover-ext mono">.json</span>
     </button>
     <button type="button" class="popover-item" role="menuitem" data-export-format="csv">
-      <span>Spreadsheet Table (.csv)</span>
-      <span class="muted-text">Redacted</span>
+      <span>Tabular Spreadsheet</span>
+      <span class="popover-ext mono">.csv</span>
     </button>
   </div>
 
-  <!-- FLOATING METRIC TOOLTIP PORTAL -->
-  <div id="metric-tooltip" class="metric-tooltip is-hidden" role="tooltip" aria-hidden="true">
+  <div id="metric-tooltip" class="metric-tooltip" role="tooltip" hidden>
     <div id="metric-tooltip-title" class="metric-tooltip-title"></div>
     <div id="metric-tooltip-what" class="metric-tooltip-what"></div>
     <div id="metric-tooltip-why" class="metric-tooltip-why"></div>

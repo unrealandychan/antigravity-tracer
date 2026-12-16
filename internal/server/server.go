@@ -552,6 +552,14 @@ func NewHandler(dataDir string, isSidecar bool, sidecarToken string, boundPortFn
 			_, _ = w.Write(ui.LogoSVG)
 			return
 
+		case "/fonts/source-sans-3.woff2":
+			setSecurityHeaders(w)
+			w.Header().Set("Content-Type", "font/woff2")
+			w.Header().Set("Cache-Control", "public, max-age=86400")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(ui.FontSourceSans3WOFF2)
+			return
+
 		case "/api/health":
 			diskVersion := meta.ReadDiskVersion()
 			mode := "standalone"

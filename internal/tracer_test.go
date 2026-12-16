@@ -703,3 +703,42 @@ func TestInsightsRubricAllowsCleanLocalNarrative(t *testing.T) {
 		t.Fatalf("expected clean local narrative to pass rubric: %+v", verdict)
 	}
 }
+
+func TestAccuracyToolErrorsReconciliationAndDemoSubagentInspection(t *testing.T) {
+	// 1. Non-zero shell exit code + ERROR_MESSAGE step + tiny duplicate read filter
+	raw := strings.Join([]string{
+		`{"step_index":0,"type":"USER_INPUT","content":"Run tests","created_at":"2026-12-16T10:00:00Z"}`,
+		`{"step_index":1,"type":"PLANNER_RESPONSE","model":"gemini-4-neon-high","input_tokens":10000,"cache_read_tokens":0,"output_tokens":200,"created_at":"2026-12-16T10:00:02Z","tool_calls":[{"name":"run_command","args":{"CommandLine":"go test ./..."}},{"name":"read_file","args":{"Path":"/tmp/a.go"}},{"name":"read_file","args":{"Path":"/tmp/a.go"}}]}`,
+		`{"step_index":2,"type":"GENERIC","status":"DONE","content":"Command exited with code 1.\nFAIL pkg","created_at":"2026-12-16T10:00:03Z"}`,
+		`{"step_index":3,"type":"GENERIC","status":"DONE","content":"short err","created_at":"2026-12-16T10:00:04Z"}`,
+		`{"step_index":4,"type":"GENERIC","status":"DONE","content":"short err","created_at":"2026-12-16T10:00:05Z"}`,
+		`{"step_index":5,"type":"ERROR_MESSAGE","content":"Provider rate limit retry","created_at":"2026-12-16T10:00:06Z"}`,
+	}, "\n")
+	p := analyzer.AnalyzeTranscriptText(raw, analyzer.AnalyzeOptions{ConversationID: "err-test", DataDir: t.TempDir()})
+	if p.Summary.ToolErrorCount != 2 {
+		t.Fatalf("expected 2 errors (1 non-zero shell exit + 1 ERROR_MESSAGE), got %d", p.Summary.ToolErrorCount)
+	}
+	if p.WasteLedger.DuplicateReadCount != 0 {
+		t.Fatalf("expected tiny <256B repeated read to be filtered, got %d", p.WasteLedger.DuplicateReadCount)
+	}
+	if !p.ContextAttribution.IsEstimated {
+		t.Fatalf("expected ContextAttribution.IsEstimated == true")
+	}
+	if len(p.ModelBreakdown) != 1 || p.ModelBreakdown[0].PromptTokens != 10000 {
+		t.Fatalf("unexpected ModelBreakdown: %+v", p.ModelBreakdown)
+	}
+
+	// 2. Demo reconciliation + clickable subagent inspection
+	tmpData := t.TempDir()
+	demo := analyzer.GetSessionPulse(analyzer.PulseOptions{Demo: true, DataDir: tmpData})
+	if math.Abs((demo.Summary.ParentCostUSD+demo.Summary.SubagentCostUSD)-demo.Summary.ActualCostUSD) > 0.000002 {
+		t.Fatalf("demo Parent+Subagent cost mismatch: %.6f + %.6f != %.6f", demo.Summary.ParentCostUSD, demo.Summary.SubagentCostUSD, demo.Summary.ActualCostUSD)
+	}
+	if len(demo.Subagents) == 0 || demo.Subagents[0].CostSharePct <= 0 || demo.Subagents[0].PeakContextTokens <= 0 {
+		t.Fatalf("expected enriched demo subagent reconciliation metrics, got %+v", demo.Subagents)
+	}
+	sub := analyzer.GetSessionPulse(analyzer.PulseOptions{Demo: true, ConversationID: "demo-sub-synthesizer", DataDir: tmpData})
+	if !sub.IsSubagentSession || len(sub.Turns) != 3 || sub.ParentConversationID == nil || *sub.ParentConversationID != "demo-local-session" {
+		t.Fatalf("expected clickable demo subagent turn ledger, got isSub=%v turns=%d parent=%v", sub.IsSubagentSession, len(sub.Turns), sub.ParentConversationID)
+	}
+}

@@ -67,11 +67,17 @@ type Summary struct {
 	WarmCacheReadTokens               int64    `json:"warmCacheReadTokens"`
 	LatestContextTokens               int64    `json:"latestContextTokens"`
 	PeakContextTokens                 int64    `json:"peakContextTokens"`
+	MaxSubagentPeakContextTokens      int64    `json:"maxSubagentPeakContextTokens,omitempty"`
+	TreePeakContextTokens             int64    `json:"treePeakContextTokens"`
+	TreeLongContextGenerations        int      `json:"treeLongContextGenerations"`
+	TreeSurchargeTurns                int      `json:"treeSurchargeTurns"`
 	OverallCacheHitRate               float64  `json:"overallCacheHitRate"`
 	WarmCacheHitRate                  *float64 `json:"warmCacheHitRate"`
 	ActualCostUSD                     float64  `json:"actualCostUsd"`
 	ParentCostUSD                     float64  `json:"parentCostUsd"`
 	SubagentCostUSD                   float64  `json:"subagentCostUsd"`
+	ParentCostSharePct                float64  `json:"parentCostSharePct"`
+	SubagentCostSharePct              float64  `json:"subagentCostSharePct"`
 	ListBaselineCostUSD               float64  `json:"listBaselineCostUsd"`
 	CacheSavingsUSD                   float64  `json:"cacheSavingsUsd"`
 	CacheSavingsPct                   float64  `json:"cacheSavingsPct"`
@@ -139,9 +145,24 @@ type ContextConsumer struct {
 }
 
 type ContextAttribution struct {
+	IsEstimated           bool              `json:"isEstimated"`
+	Methodology           string            `json:"methodology,omitempty"`
 	TotalAttributedTokens int64             `json:"totalAttributedTokens"`
 	Categories            []ContextCategory `json:"categories"`
 	TopConsumers          []ContextConsumer `json:"topConsumers"`
+}
+
+type ModelUsageRow struct {
+	ModelName              string  `json:"modelName"`
+	TierID                 string  `json:"tierId"`
+	PricingConfidence      string  `json:"pricingConfidence"`
+	Generations            int     `json:"generations"`
+	LongContextGenerations int     `json:"longContextGenerations,omitempty"`
+	InputTokens            int64   `json:"inputTokens"`
+	CacheReadTokens        int64   `json:"cacheReadTokens"`
+	PromptTokens           int64   `json:"promptTokens"`
+	OutputTokens           int64   `json:"outputTokens"`
+	RateCardCostUSD        float64 `json:"rateCardCostUsd"`
 }
 
 type ColdMissEvent struct {
@@ -340,8 +361,13 @@ type SubagentNode struct {
 	Generations                  int            `json:"generations"`
 	TotalPromptTokens            int64          `json:"totalPromptTokens"`
 	TotalOutputTokens            int64          `json:"totalOutputTokens"`
+	LatestContextTokens          int64          `json:"latestContextTokens"`
+	PeakContextTokens            int64          `json:"peakContextTokens"`
+	LongContextGenerations       int            `json:"longContextGenerations,omitempty"`
 	OverallCacheHitRate          float64        `json:"overallCacheHitRate"`
+	WarmCacheHitRate             *float64       `json:"warmCacheHitRate"`
 	ActualCostUSD                float64        `json:"actualCostUsd"`
+	CostSharePct                 float64        `json:"costSharePct"`
 	CacheSavingsUSD              float64        `json:"cacheSavingsUsd"`
 	IsoFlashCostUSD              float64        `json:"isoFlashCostUsd"`
 	IsoProCostUSD                float64        `json:"isoProCostUsd"`
@@ -445,6 +471,7 @@ type SessionPulse struct {
 	ParentSummary        Summary            `json:"parentSummary"`
 	SubagentSummary      SubagentSummary    `json:"subagentSummary"`
 	Turns                []Turn             `json:"turns"`
+	ModelBreakdown       []ModelUsageRow    `json:"modelBreakdown"`
 	ContextAttribution   ContextAttribution `json:"contextAttribution"`
 	WasteLedger          WasteLedger        `json:"wasteLedger"`
 	SkillInsights        SkillInsights      `json:"skillInsights"`

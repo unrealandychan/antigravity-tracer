@@ -45,7 +45,98 @@ var (
 	procCmdRe      = regexp.MustCompile(`(?i)(node|python|go|uv|vite|npm|pnpm|cargo|pytest|vitest|playwright|mcp|sidecar|antigravity|tracer)`)
 	secretKVRe     = regexp.MustCompile(`(?i)(token|key|secret|password)=([^\s&]+)`)
 	secretBearerRe = regexp.MustCompile(`(?i)Bearer\s+[A-Za-z0-9._-]+`)
+	nonZeroExitRe  = regexp.MustCompile(`(?m)^Command exited with code ([1-9][0-9]*)\b`)
 )
+
+func isToolResultError(status, content string) bool {
+	if strings.EqualFold(status, "ERROR") || strings.EqualFold(status, "FAILED") {
+		return true
+	}
+	if content == "" {
+		return false
+	}
+	if nonZeroExitRe.MatchString(content) {
+		return true
+	}
+	trimmed := strings.TrimSpace(content)
+	if strings.HasPrefix(trimmed, "Error:") || strings.HasPrefix(trimmed, "ERROR:") {
+		return true
+	}
+	return false
+}
+
+func buildModelBreakdownFromTurns(turns []models.Turn, subPulses []models.SessionPulse) []models.ModelUsageRow {
+	type acc struct {
+		row models.ModelUsageRow
+		raw float64
+	}
+	byModel := make(map[string]*acc)
+	addTurn := func(t models.Turn) {
+		name := strings.TrimSpace(t.ModelName)
+		if name == "" {
+			name = "auto"
+		}
+		a := byModel[name]
+		if a == nil {
+			conf := t.PricingConfidence
+			if conf == "" {
+				if pricing.IsEstimatedModelTier(name) {
+					conf = pricing.ConfidenceEstimatedAuto
+				} else {
+					conf = pricing.ConfidenceExact
+				}
+			}
+			a = &acc{
+				row: models.ModelUsageRow{
+					ModelName:         name,
+					TierID:            t.ModelTier,
+					PricingConfidence: conf,
+				},
+			}
+			byModel[name] = a
+		}
+		a.row.Generations++
+		if t.IsLongContext {
+			a.row.LongContextGenerations++
+		}
+		a.row.InputTokens += t.InputTokens
+		a.row.CacheReadTokens += t.CacheReadTokens
+		a.row.PromptTokens += t.PromptTokens
+		a.row.OutputTokens += t.OutputTokens
+		a.raw += t.ActualCostUSD
+	}
+	for _, t := range turns {
+		addTurn(t)
+	}
+	for _, sp := range subPulses {
+		for _, t := range sp.Turns {
+			addTurn(t)
+		}
+	}
+	out := make([]models.ModelUsageRow, 0, len(byModel))
+	for _, a := range byModel {
+		a.row.RateCardCostUSD = pricing.RoundUSD(a.raw)
+		out = append(out, a.row)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].RateCardCostUSD != out[j].RateCardCostUSD {
+			return out[i].RateCardCostUSD > out[j].RateCardCostUSD
+		}
+		return out[i].ModelName < out[j].ModelName
+	})
+	return out
+}
+
+func assignSubagentCostShares(nodes []models.SubagentNode, totalCost float64) {
+	for i := range nodes {
+		if totalCost > 0 {
+			nodes[i].CostSharePct = pricing.Round2((nodes[i].ActualCostUSD / totalCost) * 100.0)
+		}
+		if len(nodes[i].Children) > 0 {
+			assignSubagentCostShares(nodes[i].Children, totalCost)
+		}
+	}
+}
 
 type hookCacheEntry struct {
 	mtimeNano int64
@@ -523,6 +614,7 @@ func AnalyzeTranscriptReader(r io.Reader, opts AnalyzeOptions) models.SessionPul
 	var slashOrder []string
 
 	subagents := make([]models.SubagentNode, 0)
+	stepErrCount := 0
 	diagnostics := make([]models.Diagnostic, 0)
 	coldMissEvents := make([]models.ColdMissEvent, 0)
 	coldMissByCause := map[string]int{
@@ -606,6 +698,14 @@ func AnalyzeTranscriptReader(r io.Reader, opts AnalyzeOptions) models.SessionPul
 				bucket:      "subagent_mcp",
 				bytes:       int64(len(step.Content)),
 				consumerKey: "Subagent / System Messages",
+			})
+
+		case "ERROR_MESSAGE":
+			stepErrCount++
+			pendingWeights = append(pendingWeights, pendingWeight{
+				bucket:      "subagent_mcp",
+				bytes:       int64(len(step.Content)),
+				consumerKey: "Platform / Tool Error",
 			})
 
 		case "CONTEXT_SUMMARY", "CHECKPOINT":
@@ -979,6 +1079,9 @@ func AnalyzeTranscriptReader(r io.Reader, opts AnalyzeOptions) models.SessionPul
 					if resultStep.Status != "" {
 						resStatus = resultStep.Status
 					}
+					if isToolResultError(resStatus, resContent) {
+						resStatus = "ERROR"
+					}
 					if resultStep.StepIndex != nil {
 						resStepIdx = *resultStep.StepIndex
 					}
@@ -1054,12 +1157,14 @@ func AnalyzeTranscriptReader(r io.Reader, opts AnalyzeOptions) models.SessionPul
 							fileReadOrder = append(fileReadOrder, normPath)
 						}
 						fr.count++
-						if fr.ranges[rangeKey] {
+						if fr.ranges[rangeKey] && outputBytes >= 256 && resStatus != "ERROR" {
 							fr.exactRepeats++
 							fr.repeatBytes += outputBytes
 							dupReadEvents = append(dupReadEvents, carryEvent{genIdx: len(turns), bytes: outputBytes})
 						}
-						fr.ranges[rangeKey] = true
+						if resStatus != "ERROR" && outputBytes >= 256 {
+							fr.ranges[rangeKey] = true
+						}
 
 						if skRef := insights.ParseSkillReadPath(cleanPath); skRef != nil {
 							sk := skillMap[skRef.SkillName]
@@ -1572,7 +1677,7 @@ func AnalyzeTranscriptReader(r io.Reader, opts AnalyzeOptions) models.SessionPul
 		SlashWorkflows:       slashWorkflows,
 	}
 
-	toolErrCount := 0
+	toolErrCount := stepErrCount
 	truncCount := 0
 	mcpCount := 0
 	var truncExcessRaw float64
@@ -1630,11 +1735,16 @@ func AnalyzeTranscriptReader(r io.Reader, opts AnalyzeOptions) models.SessionPul
 		WarmCacheReadTokens:        warmCacheReadTokens,
 		LatestContextTokens:        latestContextTokens,
 		PeakContextTokens:          peakContextTokens,
+		TreePeakContextTokens:      peakContextTokens,
+		TreeLongContextGenerations: longContextGenerations,
+		TreeSurchargeTurns:         surchargeLongCtxGenerations,
 		OverallCacheHitRate:        pricing.Round2(overallHitRate),
 		WarmCacheHitRate:           warmHitRate,
 		ActualCostUSD:              roundedActual,
 		ParentCostUSD:              roundedActual,
 		SubagentCostUSD:            0,
+		ParentCostSharePct:         100.0,
+		SubagentCostSharePct:       0.0,
 		ListBaselineCostUSD:        roundedList,
 		CacheSavingsUSD:            roundedSavings,
 		CacheSavingsPct:            pricing.Round2(cacheSavingsPct),
@@ -1696,7 +1806,10 @@ func AnalyzeTranscriptReader(r io.Reader, opts AnalyzeOptions) models.SessionPul
 		ParentSummary:   summary,
 		SubagentSummary: models.SubagentSummary{},
 		Turns:           turns,
+		ModelBreakdown:  buildModelBreakdownFromTurns(turns, nil),
 		ContextAttribution: models.ContextAttribution{
+			IsEstimated:           true,
+			Methodology:           "Byte-proportioned estimate scaled to measured latest prompt tokens",
 			TotalAttributedTokens: sumAttr,
 			Categories:            categories,
 			TopConsumers:          topConsumers,
@@ -2009,7 +2122,11 @@ func buildSubagentRollupRecursive(parentPulse *models.SessionPulse, allConvMap m
 		node.Generations = ownS.Generations + childrenGens
 		node.TotalPromptTokens = ownS.TotalPromptTokens + childrenPrompt
 		node.TotalOutputTokens = ownS.TotalOutputTokens + childrenOutput
+		node.LatestContextTokens = ownS.LatestContextTokens
+		node.PeakContextTokens = ownS.PeakContextTokens
+		node.LongContextGenerations = childPulse.CacheInsights.LongContextGenerations
 		node.OverallCacheHitRate = ownS.OverallCacheHitRate
+		node.WarmCacheHitRate = ownS.WarmCacheHitRate
 		node.ActualCostUSD = pricing.RoundUSD(ownS.ActualCostUSD + childrenCost)
 		node.CacheSavingsUSD = pricing.RoundUSD(ownS.CacheSavingsUSD + childrenSavings)
 		node.IsoFlashCostUSD = pricing.RoundUSD(ownS.IsoFlashCostUSD + childrenIsoFlash)
@@ -2219,8 +2336,11 @@ func buildEmptySessionPulse(dataDir, preferCwd string) models.SessionPulse {
 		Conversations: []models.ConversationMeta{},
 		Summary:       summary,
 		ParentSummary: summary,
-		Turns:         []models.Turn{},
+		Turns:          []models.Turn{},
+		ModelBreakdown: []models.ModelUsageRow{},
 		ContextAttribution: models.ContextAttribution{
+			IsEstimated:  true,
+			Methodology:  "Byte-proportioned estimate scaled to measured latest prompt tokens",
 			Categories:   []models.ContextCategory{},
 			TopConsumers: []models.ContextConsumer{},
 		},
@@ -2262,6 +2382,9 @@ func GetSessionPulse(opts PulseOptions) models.SessionPulse {
 		dataDir = meta.ResolveDataDir(false)
 	}
 	if opts.Demo {
+		if strings.HasPrefix(opts.ConversationID, "demo-sub-") {
+			return GetDemoSubagentTelemetry(dataDir, opts.ConversationID)
+		}
 		return GetDemoTelemetry(dataDir, nil)
 	}
 
@@ -2358,7 +2481,7 @@ func GetSessionPulse(opts PulseOptions) models.SessionPulse {
 	treeNodes, flatDesc, subPulses := buildSubagentRollupRecursive(&pulse, allConvMap, hookEvents, dataDir, &pCfg, visited, 1)
 
 	if len(flatDesc) > 0 {
-		var subNew, subCache, subWarmNew, subWarmCache, subOut int64
+		var subNew, subCache, subWarmNew, subWarmCache, subOut, maxSubPeak int64
 		var subCost, subList, subSave, subFlash, subSubROFlash, subIsoFlash, subIsoPro float64
 		var subGens, subTools, subErrs, subEstTurns int
 		for _, d := range flatDesc {
@@ -2377,6 +2500,9 @@ func GetSessionPulse(opts PulseOptions) models.SessionPulse {
 			subGens += d.OwnGenerations
 			subTools += d.OwnToolCalls
 			subErrs += d.OwnToolErrors
+			if d.PeakContextTokens > maxSubPeak {
+				maxSubPeak = d.PeakContextTokens
+			}
 		}
 		for _, sp := range subPulses {
 			subEstTurns += sp.Summary.EstimatedTurnCount
@@ -2477,8 +2603,11 @@ func GetSessionPulse(opts PulseOptions) models.SessionPulse {
 			combPricingConf = pricing.ConfidenceExact
 		}
 
+		assignSubagentCostShares(treeNodes, combActual)
+		assignSubagentCostShares(flatDesc, combActual)
 		pulse.SubagentTree = treeNodes
 		pulse.Subagents = flatDesc
+		pulse.ModelBreakdown = buildModelBreakdownFromTurns(pulse.Turns, subPulses)
 		pulse.SubagentSummary = models.SubagentSummary{
 			Count:             len(flatDesc),
 			Generations:       subGens,
@@ -2490,12 +2619,26 @@ func GetSessionPulse(opts PulseOptions) models.SessionPulse {
 			IsoProCostUSD:     subIsoPro,
 		}
 		combSum := pSum
+		treePeak := pSum.PeakContextTokens
+		if maxSubPeak > treePeak {
+			treePeak = maxSubPeak
+		}
+		parentSharePct := 100.0
+		subSharePct := 0.0
+		if combActual > 0 {
+			parentSharePct = pricing.Round2((pSum.ActualCostUSD / combActual) * 100.0)
+			subSharePct = pricing.Round2((subCost / combActual) * 100.0)
+		}
 		combSum.Generations = combGens
 		combSum.ParentGenerations = pSum.Generations
 		combSum.SubagentGenerations = subGens
 		combSum.ToolCallCount = combTools
 		combSum.ToolErrorCount = combErrs
 		combSum.SubagentCount = len(flatDesc)
+		combSum.MaxSubagentPeakContextTokens = maxSubPeak
+		combSum.TreePeakContextTokens = treePeak
+		combSum.TreeLongContextGenerations = pulse.CacheInsights.LongContextGenerations
+		combSum.TreeSurchargeTurns = pulse.CacheInsights.SurchargeLongContextGenerations
 		combSum.TotalNewInputTokens = pSum.TotalNewInputTokens + subNew
 		combSum.TotalCacheReadTokens = combCache
 		combSum.TotalPromptTokens = combPrompt
@@ -2507,6 +2650,8 @@ func GetSessionPulse(opts PulseOptions) models.SessionPulse {
 		combSum.ActualCostUSD = combActual
 		combSum.ParentCostUSD = pSum.ActualCostUSD
 		combSum.SubagentCostUSD = subCost
+		combSum.ParentCostSharePct = parentSharePct
+		combSum.SubagentCostSharePct = subSharePct
 		combSum.ListBaselineCostUSD = combList
 		combSum.CacheSavingsUSD = combSave
 		combSum.CacheSavingsPct = combSavePct
@@ -2713,98 +2858,137 @@ func GetDemoTelemetry(dataDir string, fallbackReason *string) models.SessionPuls
 		})
 	}
 
-	subIsoFlash := pricing.PriceAtTier(pCfg.Tiers["flash"], 24304, 69896, 3400)
-	subIsoPro := pricing.PriceAtTier(pCfg.Tiers["pro"], 24304, 69896, 3400)
+	subSynthPulse := GetDemoSubagentTelemetry(dataDir, "demo-sub-synthesizer")
+	subSecPulse := GetDemoSubagentTelemetry(dataDir, "demo-sub-security")
+	subReadPulse := GetDemoSubagentTelemetry(dataDir, "demo-sub-readiness")
+	subSynthSum := subSynthPulse.Summary
+	subSecSum := subSecPulse.Summary
+	subReadSum := subReadPulse.Summary
+
+	subTotalPrompt := subSynthSum.TotalPromptTokens + subSecSum.TotalPromptTokens + subReadSum.TotalPromptTokens
+	subTotalCache := subSynthSum.TotalCacheReadTokens + subSecSum.TotalCacheReadTokens + subReadSum.TotalCacheReadTokens
+	subTotalOut := subSynthSum.TotalOutputTokens + subSecSum.TotalOutputTokens + subReadSum.TotalOutputTokens
+	subCostUSD := pricing.RoundUSD(subSynthSum.ActualCostUSD + subSecSum.ActualCostUSD + subReadSum.ActualCostUSD)
+	subSaveUSD := pricing.RoundUSD(subSynthSum.CacheSavingsUSD + subSecSum.CacheSavingsUSD + subReadSum.CacheSavingsUSD)
+	subIsoFlash := pricing.RoundUSD(subSynthSum.IsoFlashCostUSD + subSecSum.IsoFlashCostUSD + subReadSum.IsoFlashCostUSD)
+	subIsoPro := pricing.RoundUSD(subSynthSum.IsoProCostUSD + subSecSum.IsoProCostUSD + subReadSum.IsoProCostUSD)
 
 	subTree := []models.SubagentNode{
 		{
 			ConversationID:               "demo-sub-synthesizer",
-			Role:                         "EGM Architecture Synthesizer",
-			TypeName:                     "egm-synthesizer",
-			Model:                        "gemini-4-balanced-medium",
-			ActiveModel:                  "gemini-4-balanced-medium",
+			Role:                         "Architecture Synthesizer",
+			TypeName:                     "synthesizer",
+			Model:                        subSynthPulse.ActiveModel,
+			ActiveModel:                  subSynthPulse.ActiveModel,
 			PricingConfidence:            "exact",
 			IsReadOnly:                   true,
 			Depth:                        1,
-			OwnGenerations:               3,
-			OwnNewInputTokens:            8200,
-			OwnCacheReadTokens:           25000,
-			OwnPromptTokens:              33200,
-			OwnOutputTokens:              1300,
-			OwnCostUSD:                   0.0270,
-			OwnCacheSavingsUSD:           0.0221,
-			OwnFlashPotentialUSD:         0.0135,
-			OwnReadOnlyFlashPotentialUSD: 0.0135,
-			Generations:                  9,
-			TotalPromptTokens:            94200,
-			TotalOutputTokens:            3400,
-			OverallCacheHitRate:          74.2,
-			ActualCostUSD:                0.0412,
-			CacheSavingsUSD:              0.0315,
+			OwnGenerations:               subSynthSum.Generations,
+			OwnNewInputTokens:            subSynthSum.TotalNewInputTokens,
+			OwnCacheReadTokens:           subSynthSum.TotalCacheReadTokens,
+			OwnPromptTokens:              subSynthSum.TotalPromptTokens,
+			OwnOutputTokens:              subSynthSum.TotalOutputTokens,
+			OwnCostUSD:                   subSynthSum.ActualCostUSD,
+			OwnCacheSavingsUSD:           subSynthSum.CacheSavingsUSD,
+			OwnFlashPotentialUSD:         pricing.RoundUSD(math.Max(0, subSynthSum.ActualCostUSD-subSynthSum.IsoFlashCostUSD)),
+			OwnReadOnlyFlashPotentialUSD: pricing.RoundUSD(math.Max(0, subSynthSum.ActualCostUSD-subSynthSum.IsoFlashCostUSD)),
+			OwnToolCalls:                 subSynthSum.ToolCallCount,
+			OwnToolErrors:                subSynthSum.ToolErrorCount,
+			Generations:                  subSynthSum.Generations + subSecSum.Generations + subReadSum.Generations,
+			TotalPromptTokens:            subTotalPrompt,
+			TotalOutputTokens:            subTotalOut,
+			LatestContextTokens:          subSynthSum.LatestContextTokens,
+			PeakContextTokens:            subSynthSum.PeakContextTokens,
+			OverallCacheHitRate:          subSynthSum.OverallCacheHitRate,
+			WarmCacheHitRate:             subSynthSum.WarmCacheHitRate,
+			ActualCostUSD:                subCostUSD,
+			CacheSavingsUSD:              subSaveUSD,
 			IsoFlashCostUSD:              subIsoFlash,
 			IsoProCostUSD:                subIsoPro,
 			Children: []models.SubagentNode{
 				{
 					ConversationID:      "demo-sub-security",
 					Role:                "Security Schema Auditor",
-					TypeName:            "egm-design",
-					Model:               "gemini-3.8-flash",
-					ActiveModel:         "gemini-3.8-flash",
+					TypeName:            "auditor",
+					Model:               subSecPulse.ActiveModel,
+					ActiveModel:         subSecPulse.ActiveModel,
 					PricingConfidence:   "exact",
 					IsReadOnly:          true,
 					Depth:               2,
-					OwnGenerations:      3,
-					OwnPromptTokens:     31200,
-					OwnOutputTokens:     1120,
-					OwnCostUSD:          0.0074,
-					OwnCacheSavingsUSD:  0.0048,
-					Generations:         3,
-					TotalPromptTokens:   31200,
-					TotalOutputTokens:   1120,
-					OverallCacheHitRate: 68.4,
-					ActualCostUSD:       0.0074,
-					CacheSavingsUSD:     0.0048,
+					OwnGenerations:      subSecSum.Generations,
+					OwnNewInputTokens:   subSecSum.TotalNewInputTokens,
+					OwnCacheReadTokens:  subSecSum.TotalCacheReadTokens,
+					OwnPromptTokens:     subSecSum.TotalPromptTokens,
+					OwnOutputTokens:     subSecSum.TotalOutputTokens,
+					OwnCostUSD:          subSecSum.ActualCostUSD,
+					OwnCacheSavingsUSD:  subSecSum.CacheSavingsUSD,
+					OwnToolCalls:        subSecSum.ToolCallCount,
+					OwnToolErrors:       subSecSum.ToolErrorCount,
+					Generations:         subSecSum.Generations,
+					TotalPromptTokens:   subSecSum.TotalPromptTokens,
+					TotalOutputTokens:   subSecSum.TotalOutputTokens,
+					LatestContextTokens: subSecSum.LatestContextTokens,
+					PeakContextTokens:   subSecSum.PeakContextTokens,
+					OverallCacheHitRate: subSecSum.OverallCacheHitRate,
+					WarmCacheHitRate:    subSecSum.WarmCacheHitRate,
+					ActualCostUSD:       subSecSum.ActualCostUSD,
+					CacheSavingsUSD:     subSecSum.CacheSavingsUSD,
 					Children:            []models.SubagentNode{},
 				},
 				{
 					ConversationID:      "demo-sub-readiness",
 					Role:                "Implementation Readiness Reviewer",
-					TypeName:            "egm-implementation-readiness",
-					Model:               "gemini-3.8-flash",
-					ActiveModel:         "gemini-3.8-flash",
+					TypeName:            "reviewer",
+					Model:               subReadPulse.ActiveModel,
+					ActiveModel:         subReadPulse.ActiveModel,
 					PricingConfidence:   "exact",
 					IsReadOnly:          true,
 					Depth:               2,
-					OwnGenerations:      3,
-					OwnPromptTokens:     28900,
-					OwnOutputTokens:     980,
-					OwnCostUSD:          0.0068,
-					OwnCacheSavingsUSD:  0.0046,
-					Generations:         3,
-					TotalPromptTokens:   28900,
-					TotalOutputTokens:   980,
-					OverallCacheHitRate: 71.1,
-					ActualCostUSD:       0.0068,
-					CacheSavingsUSD:     0.0046,
+					OwnGenerations:      subReadSum.Generations,
+					OwnNewInputTokens:   subReadSum.TotalNewInputTokens,
+					OwnCacheReadTokens:  subReadSum.TotalCacheReadTokens,
+					OwnPromptTokens:     subReadSum.TotalPromptTokens,
+					OwnOutputTokens:     subReadSum.TotalOutputTokens,
+					OwnCostUSD:          subReadSum.ActualCostUSD,
+					OwnCacheSavingsUSD:  subReadSum.CacheSavingsUSD,
+					OwnToolCalls:        subReadSum.ToolCallCount,
+					OwnToolErrors:       subReadSum.ToolErrorCount,
+					Generations:         subReadSum.Generations,
+					TotalPromptTokens:   subReadSum.TotalPromptTokens,
+					TotalOutputTokens:   subReadSum.TotalOutputTokens,
+					LatestContextTokens: subReadSum.LatestContextTokens,
+					PeakContextTokens:   subReadSum.PeakContextTokens,
+					OverallCacheHitRate: subReadSum.OverallCacheHitRate,
+					WarmCacheHitRate:    subReadSum.WarmCacheHitRate,
+					ActualCostUSD:       subReadSum.ActualCostUSD,
+					CacheSavingsUSD:     subReadSum.CacheSavingsUSD,
 					Children:            []models.SubagentNode{},
 				},
 			},
 		},
 	}
 
-	subCostUSD := 0.0412
-	subSaveUSD := 0.0315
 	totalActual := pricing.RoundUSD(parentActual + subCostUSD)
-	totalList := pricing.RoundUSD(parentList + subCostUSD + subSaveUSD)
+	assignSubagentCostShares(subTree, totalActual)
+	totalList := pricing.RoundUSD(parentList + subSynthSum.ListBaselineCostUSD + subSecSum.ListBaselineCostUSD + subReadSum.ListBaselineCostUSD)
 	totalSave := pricing.RoundUSD(parentSave + subSaveUSD)
-	totalPrompt := parentNew + parentCache + 94200
-	totalCache := parentCache + 69896
+	totalPrompt := parentNew + parentCache + subTotalPrompt
+	totalCache := parentCache + subTotalCache
 	warmHit := 83.4
+	parentSharePct := pricing.Round2((parentActual / totalActual) * 100.0)
+	subSharePct := pricing.Round2((subCostUSD / totalActual) * 100.0)
+	maxSubPeakDemo := subSynthSum.PeakContextTokens
+	if subSecSum.PeakContextTokens > maxSubPeakDemo {
+		maxSubPeakDemo = subSecSum.PeakContextTokens
+	}
+	if subReadSum.PeakContextTokens > maxSubPeakDemo {
+		maxSubPeakDemo = subReadSum.PeakContextTokens
+	}
 
 	summary := models.Summary{
-		Generations:                       len(turns) + 9,
+		Generations:                       len(turns) + subSynthSum.Generations + subSecSum.Generations + subReadSum.Generations,
 		ParentGenerations:                 len(turns),
-		SubagentGenerations:               9,
+		SubagentGenerations:               subSynthSum.Generations + subSecSum.Generations + subReadSum.Generations,
 		UserTurns:                         4,
 		ToolCallCount:                     24,
 		ToolErrorCount:                    1,
@@ -2813,14 +2997,20 @@ func GetDemoTelemetry(dataDir string, fallbackReason *string) models.SessionPuls
 		TotalNewInputTokens:               totalPrompt - totalCache,
 		TotalCacheReadTokens:              totalCache,
 		TotalPromptTokens:                 totalPrompt,
-		TotalOutputTokens:                 parentOut + 3400,
+		TotalOutputTokens:                 parentOut + subTotalOut,
 		LatestContextTokens:               24550,
 		PeakContextTokens:                 48100,
+		MaxSubagentPeakContextTokens:      maxSubPeakDemo,
+		TreePeakContextTokens:             48100,
+		TreeLongContextGenerations:        0,
+		TreeSurchargeTurns:                0,
 		OverallCacheHitRate:               pricing.Round2((float64(totalCache) / float64(totalPrompt)) * 100.0),
 		WarmCacheHitRate:                  &warmHit,
 		ActualCostUSD:                     totalActual,
 		ParentCostUSD:                     parentActual,
 		SubagentCostUSD:                   subCostUSD,
+		ParentCostSharePct:                parentSharePct,
+		SubagentCostSharePct:              subSharePct,
 		ListBaselineCostUSD:               totalList,
 		CacheSavingsUSD:                   totalSave,
 		CacheSavingsPct:                   pricing.Round2((totalSave / totalList) * 100.0),
@@ -2882,10 +3072,23 @@ func GetDemoTelemetry(dataDir string, fallbackReason *string) models.SessionPuls
 	nowMs := now.UnixMilli()
 	twoMinAgoISO := now.Add(-2 * time.Minute).Format(time.RFC3339Nano)
 	parentSum := summary
+	parentSum.Generations = len(turns)
+	parentSum.ParentGenerations = len(turns)
+	parentSum.SubagentGenerations = 0
+	parentSum.SubagentCount = 0
+	parentSum.TotalNewInputTokens = parentNew
+	parentSum.TotalCacheReadTokens = parentCache
+	parentSum.TotalPromptTokens = parentNew + parentCache
+	parentSum.TotalOutputTokens = parentOut
 	parentSum.ActualCostUSD = parentActual
+	parentSum.ParentCostUSD = parentActual
 	parentSum.SubagentCostUSD = 0
+	parentSum.ParentCostSharePct = 100.0
+	parentSum.SubagentCostSharePct = 0.0
 	parentSum.IsoFlashCostUSD = parentIsoFlash
 	parentSum.IsoProCostUSD = parentIsoPro
+
+	demoModelRows := buildModelBreakdownFromTurns(turns, []models.SessionPulse{subSynthPulse, subSecPulse, subReadPulse})
 
 	demo := models.SessionPulse{
 		Mode:              "demo",
@@ -2913,16 +3116,19 @@ func GetDemoTelemetry(dataDir string, fallbackReason *string) models.SessionPuls
 		ParentSummary: parentSum,
 		SubagentSummary: models.SubagentSummary{
 			Count:             3,
-			Generations:       9,
-			TotalPromptTokens: 94200,
-			TotalOutputTokens: 3400,
+			Generations:       subSynthSum.Generations + subSecSum.Generations + subReadSum.Generations,
+			TotalPromptTokens: subTotalPrompt,
+			TotalOutputTokens: subTotalOut,
 			ActualCostUSD:     subCostUSD,
 			CacheSavingsUSD:   subSaveUSD,
 			IsoFlashCostUSD:   subIsoFlash,
 			IsoProCostUSD:     subIsoPro,
 		},
-		Turns: turns,
+		Turns:          turns,
+		ModelBreakdown: demoModelRows,
 		ContextAttribution: models.ContextAttribution{
+			IsEstimated:           true,
+			Methodology:           "Byte-proportioned estimate scaled to measured latest prompt tokens",
 			TotalAttributedTokens: 48100,
 			Categories: []models.ContextCategory{
 				{ID: "file_reads", Label: "Workspace & Skill File Reads", Color: "#38bdf8", Tokens: 17400, SharePct: 36.2},
@@ -2995,4 +3201,185 @@ func GetDemoTelemetry(dataDir string, fallbackReason *string) models.SessionPuls
 	hud := insights.BuildEngineerHudModel(&demo, meta.ReadDiskVersion())
 	demo.Hud = &hud
 	return demo
+}
+
+func GetDemoSubagentTelemetry(dataDir string, subID string) models.SessionPulse {
+	pCfg := pricing.LoadConfig(dataDir)
+	now := time.Now().UTC()
+	nowISO := now.Format(time.RFC3339Nano)
+	nowMs := now.UnixMilli()
+
+	type subSpec struct {
+		title string
+		model string
+		turns [][3]int64
+	}
+	specs := map[string]subSpec{
+		"demo-sub-synthesizer": {
+			title: "Subagent · Architecture Synthesizer",
+			model: "gemini-4-balanced-medium",
+			turns: [][3]int64{{6100, 0, 420}, {1200, 10800, 460}, {900, 14200, 420}},
+		},
+		"demo-sub-security": {
+			title: "Subagent · Security Schema Auditor",
+			model: "gemini-3.8-flash",
+			turns: [][3]int64{{6200, 0, 380}, {1300, 10400, 390}, {900, 12400, 350}},
+		},
+		"demo-sub-readiness": {
+			title: "Subagent · Implementation Readiness Reviewer",
+			model: "gemini-3.8-flash",
+			turns: [][3]int64{{5800, 0, 340}, {1104, 10196, 330}, {800, 11900, 310}},
+		},
+	}
+	sp, ok := specs[subID]
+	if !ok {
+		return GetDemoTelemetry(dataDir, nil)
+	}
+	var turns []models.Turn
+	var totalIn, totalCache, totalOut, warmIn, warmCache, peakCtx, latestCtx int64
+	var actualUSD, listUSD, saveUSD, isoFlashUSD, isoProUSD float64
+	for i, tup := range sp.turns {
+		inTok, cacheTok, outTok := tup[0], tup[1], tup[2]
+		promptTok := inTok + cacheTok
+		if promptTok > peakCtx {
+			peakCtx = promptTok
+		}
+		latestCtx = promptTok
+		totalIn += inTok
+		totalCache += cacheTok
+		totalOut += outTok
+		if i > 0 {
+			warmIn += inTok
+			warmCache += cacheTok
+		}
+		p := pricing.PriceGeneration(sp.model, inTok, cacheTok, outTok, &pCfg)
+		actualUSD += p.RawActualCostUSD
+		listUSD += p.RawListBaselineCostUSD
+		saveUSD += p.RawCacheSavingsUSD
+		isoFlashUSD += p.RawFlashCounterfactualUSD
+		isoProUSD += p.RawProCounterfactualUSD
+		hitRate := 0.0
+		if promptTok > 0 {
+			hitRate = pricing.Round2((float64(cacheTok) / float64(promptTok)) * 100.0)
+		}
+		ts := now.Add(-time.Duration((len(sp.turns)-i)*25) * time.Second).Format(time.RFC3339Nano)
+		turns = append(turns, models.Turn{
+			GenerationIndex:     i + 1,
+			UserTurn:            1,
+			StepIndex:           (i + 1) * 3,
+			CreatedAt:           &ts,
+			ModelName:           sp.model,
+			ModelTier:           p.TierID,
+			PricingConfidence:   p.PricingConfidence,
+			IsLongContext:       p.IsLongContext,
+			InputTokens:         inTok,
+			CacheReadTokens:     cacheTok,
+			OutputTokens:        outTok,
+			PromptTokens:        promptTok,
+			CacheHitRate:        hitRate,
+			ActualCostUSD:       p.ActualCostUSD,
+			ListBaselineCostUSD: p.ListBaselineCostUSD,
+			CacheSavingsUSD:     p.CacheSavingsUSD,
+			CumulativeCostUSD:   pricing.RoundUSD(actualUSD),
+			IsoFlashCostUSD:     p.FlashCounterfactualUSD,
+			IsoProCostUSD:       p.ProCounterfactualUSD,
+			ToolCallCount:       2,
+		})
+	}
+	totalPrompt := totalIn + totalCache
+	overallHit := 0.0
+	if totalPrompt > 0 {
+		overallHit = pricing.Round2((float64(totalCache) / float64(totalPrompt)) * 100.0)
+	}
+	var warmPtr *float64
+	if warmIn+warmCache > 0 {
+		v := pricing.Round2((float64(warmCache) / float64(warmIn+warmCache)) * 100.0)
+		warmPtr = &v
+	}
+	roundedAct := pricing.RoundUSD(actualUSD)
+	roundedList := pricing.RoundUSD(listUSD)
+	roundedSave := pricing.RoundUSD(saveUSD)
+	savePct := 0.0
+	if roundedList > 0 {
+		savePct = pricing.Round2((roundedSave / roundedList) * 100.0)
+	}
+	sum := models.Summary{
+		Generations:          len(turns),
+		ParentGenerations:    len(turns),
+		UserTurns:            1,
+		ToolCallCount:        len(turns) * 2,
+		ToolErrorCount:       0,
+		PricingConfidence:    "exact",
+		TotalNewInputTokens:  totalIn,
+		TotalCacheReadTokens: totalCache,
+		TotalPromptTokens:    totalPrompt,
+		TotalOutputTokens:    totalOut,
+		WarmNewInputTokens:   warmIn,
+		WarmCacheReadTokens:  warmCache,
+		LatestContextTokens:  latestCtx,
+		PeakContextTokens:    peakCtx,
+		TreePeakContextTokens: peakCtx,
+		OverallCacheHitRate:  overallHit,
+		WarmCacheHitRate:     warmPtr,
+		ActualCostUSD:        roundedAct,
+		ParentCostUSD:        roundedAct,
+		ParentCostSharePct:   100.0,
+		ListBaselineCostUSD:  roundedList,
+		CacheSavingsUSD:      roundedSave,
+		CacheSavingsPct:      savePct,
+		IsoFlashCostUSD:      pricing.RoundUSD(isoFlashUSD),
+		IsoProCostUSD:        pricing.RoundUSD(isoProUSD),
+	}
+	parentID := "demo-local-session"
+	subPulse := models.SessionPulse{
+		Mode:                 "demo",
+		ConversationID:       &subID,
+		ParentConversationID: &parentID,
+		IsSubagentSession:    true,
+		Title:                sp.title,
+		Cwd:                  strPtr("/workspace/order-router"),
+		GitBranch:            "feat/cache-tuning",
+		ActiveModel:          sp.model,
+		GeneratedAt:          nowISO,
+		ServerTimeMs:         nowMs,
+		TranscriptMtimeMs:    nowMs,
+		Freshness:            ComputeFreshness("demo", nowMs, nowMs),
+		Pricing: models.PulsePricing{
+			Currency:        pCfg.Currency,
+			HasOverrides:    pCfg.HasOverrides,
+			ActiveTierRates: pCfg.Tiers[pricing.ClassifyModelTier(sp.model)],
+		},
+		Summary:        sum,
+		ParentSummary:  sum,
+		Turns:          turns,
+		ModelBreakdown: buildModelBreakdownFromTurns(turns, nil),
+		ContextAttribution: models.ContextAttribution{
+			IsEstimated:           true,
+			Methodology:           "Byte-proportioned estimate scaled to measured latest prompt tokens",
+			TotalAttributedTokens: latestCtx,
+			Categories: []models.ContextCategory{
+				{ID: "file_reads", Label: "Workspace & Skill File Reads", Color: "#0F766E", Tokens: latestCtx * 45 / 100, SharePct: 45.0},
+				{ID: "system_schemas", Label: "System, Rules & Tool Schemas", Color: "#1E5AA8", Tokens: latestCtx * 35 / 100, SharePct: 35.0},
+				{ID: "model_thinking_output", Label: "Model Thinking & Tool Args", Color: "#B45309", Tokens: latestCtx * 20 / 100, SharePct: 20.0},
+			},
+			TopConsumers: []models.ContextConsumer{},
+		},
+		CacheInsights: models.CacheInsights{
+			OverallCacheHitRate: overallHit,
+			WarmCacheHitRate:    warmPtr,
+			ColdMissByCause:     map[string]int{"model_switch": 0, "ttl_expiry": 0, "prefix_mutation": 0, "compaction": 0},
+		},
+		ToolBreakdown: []models.ToolBreakdown{
+			{Name: "read_file", Category: "filesystem", Calls: 4, TotalOutputBytes: 18400, CarryCostUSD: pricing.RoundUSD(roundedAct * 0.45)},
+			{Name: "send_message", Category: "subagent", Calls: 2, TotalOutputBytes: 1600, CarryCostUSD: pricing.RoundUSD(roundedAct * 0.08)},
+		},
+		Subagents:    []models.SubagentNode{},
+		SubagentTree: []models.SubagentNode{},
+		Diagnostics:  []models.Diagnostic{},
+		Tasks:        []models.BackgroundTask{},
+		Processes:    []models.ProcessInfo{},
+	}
+	hud := insights.BuildEngineerHudModel(&subPulse, meta.ReadDiskVersion())
+	subPulse.Hud = &hud
+	return subPulse
 }

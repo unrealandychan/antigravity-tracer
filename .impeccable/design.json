@@ -1,0 +1,770 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-16T14:55:00Z",
+  "title": "Design System: Antigravity Tracer",
+  "extensions": {
+    "colorMeta": {
+      "signal-yellow": {
+        "role": "primary",
+        "displayName": "Schiphol Signal Yellow",
+        "canonical": "#f5c518",
+        "tonalRamp": [
+          "oklch(20% 0.04 92)",
+          "oklch(32% 0.08 92)",
+          "oklch(45% 0.12 92)",
+          "oklch(60% 0.15 92)",
+          "oklch(75% 0.17 92)",
+          "oklch(84% 0.17 92)",
+          "oklch(91% 0.11 92)",
+          "oklch(96% 0.05 92)"
+        ]
+      },
+      "signal-yellow-hover": {
+        "role": "primary",
+        "displayName": "Signal Yellow Pressed",
+        "canonical": "#e5b60e",
+        "tonalRamp": [
+          "oklch(19% 0.04 90)",
+          "oklch(31% 0.08 90)",
+          "oklch(44% 0.12 90)",
+          "oklch(58% 0.15 90)",
+          "oklch(72% 0.16 90)",
+          "oklch(80% 0.16 90)",
+          "oklch(89% 0.10 90)",
+          "oklch(95% 0.04 90)"
+        ]
+      },
+      "sign-black": {
+        "role": "primary",
+        "displayName": "Sign Black",
+        "canonical": "#0b0b0b",
+        "tonalRamp": [
+          "oklch(15% 0.002 260)",
+          "oklch(24% 0.003 260)",
+          "oklch(36% 0.004 260)",
+          "oklch(50% 0.004 260)",
+          "oklch(64% 0.004 260)",
+          "oklch(76% 0.003 260)",
+          "oklch(87% 0.002 260)",
+          "oklch(95% 0.001 260)"
+        ]
+      },
+      "sign-black-hover": {
+        "role": "primary",
+        "displayName": "Sign Black Hover",
+        "canonical": "#23272e",
+        "tonalRamp": [
+          "oklch(16% 0.01 255)",
+          "oklch(27% 0.015 255)",
+          "oklch(38% 0.016 255)",
+          "oklch(52% 0.015 255)",
+          "oklch(66% 0.012 255)",
+          "oklch(78% 0.009 255)",
+          "oklch(88% 0.006 255)",
+          "oklch(95% 0.003 255)"
+        ]
+      },
+      "signal-ink-muted": {
+        "role": "primary",
+        "displayName": "Signal Ink Muted",
+        "canonical": "#2d2608",
+        "tonalRamp": [
+          "oklch(17% 0.03 92)",
+          "oklch(26% 0.045 92)",
+          "oklch(38% 0.055 92)",
+          "oklch(52% 0.055 92)",
+          "oklch(66% 0.045 92)",
+          "oklch(78% 0.035 92)",
+          "oklch(89% 0.02 92)",
+          "oklch(95% 0.01 92)"
+        ]
+      },
+      "cache-teal": {
+        "role": "secondary",
+        "displayName": "Cache Teal",
+        "canonical": "#0f766e",
+        "tonalRamp": [
+          "oklch(18% 0.035 182)",
+          "oklch(29% 0.06 182)",
+          "oklch(41% 0.085 182)",
+          "oklch(51% 0.095 182)",
+          "oklch(63% 0.095 182)",
+          "oklch(76% 0.08 182)",
+          "oklch(88% 0.045 182)",
+          "oklch(95% 0.02 182)"
+        ]
+      },
+      "cache-teal-dark": {
+        "role": "secondary",
+        "displayName": "Cache Teal (Dark)",
+        "canonical": "#14b8a6",
+        "tonalRamp": [
+          "oklch(18% 0.04 180)",
+          "oklch(30% 0.075 180)",
+          "oklch(43% 0.105 180)",
+          "oklch(56% 0.125 180)",
+          "oklch(70% 0.13 180)",
+          "oklch(80% 0.10 180)",
+          "oklch(89% 0.055 180)",
+          "oklch(95% 0.025 180)"
+        ]
+      },
+      "cache-teal-tint": {
+        "role": "secondary",
+        "displayName": "Cache Teal Tint",
+        "canonical": "#e6f6f4",
+        "tonalRamp": [
+          "oklch(18% 0.02 182)",
+          "oklch(30% 0.03 182)",
+          "oklch(43% 0.035 182)",
+          "oklch(56% 0.035 182)",
+          "oklch(70% 0.03 182)",
+          "oklch(82% 0.025 182)",
+          "oklch(91% 0.02 182)",
+          "oklch(96% 0.015 182)"
+        ]
+      },
+      "cliff-red": {
+        "role": "tertiary",
+        "displayName": "Cliff Red",
+        "canonical": "#dc2626",
+        "tonalRamp": [
+          "oklch(18% 0.06 26)",
+          "oklch(30% 0.11 26)",
+          "oklch(43% 0.16 26)",
+          "oklch(57% 0.21 26)",
+          "oklch(67% 0.19 26)",
+          "oklch(78% 0.13 26)",
+          "oklch(88% 0.07 26)",
+          "oklch(95% 0.03 26)"
+        ]
+      },
+      "cliff-red-ink": {
+        "role": "tertiary",
+        "displayName": "Cliff Red Ink",
+        "canonical": "#b91c1c",
+        "tonalRamp": [
+          "oklch(18% 0.06 27)",
+          "oklch(29% 0.11 27)",
+          "oklch(41% 0.16 27)",
+          "oklch(51% 0.19 27)",
+          "oklch(64% 0.17 27)",
+          "oklch(77% 0.11 27)",
+          "oklch(88% 0.06 27)",
+          "oklch(95% 0.025 27)"
+        ]
+      },
+      "cliff-red-dark": {
+        "role": "tertiary",
+        "displayName": "Cliff Red (Dark)",
+        "canonical": "#f87171",
+        "tonalRamp": [
+          "oklch(18% 0.05 24)",
+          "oklch(31% 0.10 24)",
+          "oklch(45% 0.14 24)",
+          "oklch(59% 0.16 24)",
+          "oklch(71% 0.16 24)",
+          "oklch(81% 0.11 24)",
+          "oklch(90% 0.06 24)",
+          "oklch(96% 0.025 24)"
+        ]
+      },
+      "cliff-red-tint": {
+        "role": "tertiary",
+        "displayName": "Cliff Red Tint",
+        "canonical": "#fee2e2",
+        "tonalRamp": [
+          "oklch(18% 0.025 24)",
+          "oklch(30% 0.04 24)",
+          "oklch(44% 0.045 24)",
+          "oklch(58% 0.045 24)",
+          "oklch(72% 0.04 24)",
+          "oklch(83% 0.035 24)",
+          "oklch(92% 0.03 24)",
+          "oklch(96% 0.015 24)"
+        ]
+      },
+      "caution-amber": {
+        "role": "tertiary",
+        "displayName": "Caution Amber",
+        "canonical": "#9a3412",
+        "tonalRamp": [
+          "oklch(18% 0.045 42)",
+          "oklch(30% 0.085 42)",
+          "oklch(42% 0.125 42)",
+          "oklch(54% 0.145 42)",
+          "oklch(67% 0.14 42)",
+          "oklch(79% 0.10 42)",
+          "oklch(89% 0.055 42)",
+          "oklch(95% 0.025 42)"
+        ]
+      },
+      "caution-amber-dark": {
+        "role": "tertiary",
+        "displayName": "Caution Amber (Dark)",
+        "canonical": "#fbbf24",
+        "tonalRamp": [
+          "oklch(19% 0.04 82)",
+          "oklch(32% 0.08 82)",
+          "oklch(46% 0.12 82)",
+          "oklch(60% 0.15 82)",
+          "oklch(74% 0.16 82)",
+          "oklch(83% 0.16 82)",
+          "oklch(91% 0.095 82)",
+          "oklch(96% 0.04 82)"
+        ]
+      },
+      "caution-amber-tint": {
+        "role": "tertiary",
+        "displayName": "Caution Amber Tint",
+        "canonical": "#ffedd5",
+        "tonalRamp": [
+          "oklch(18% 0.02 68)",
+          "oklch(31% 0.035 68)",
+          "oklch(44% 0.04 68)",
+          "oklch(58% 0.04 68)",
+          "oklch(72% 0.035 68)",
+          "oklch(84% 0.035 68)",
+          "oklch(94% 0.035 68)",
+          "oklch(97% 0.015 68)"
+        ]
+      },
+      "nav-surface": {
+        "role": "neutral",
+        "displayName": "Graphite Control Surface",
+        "canonical": "#181a1e",
+        "tonalRamp": [
+          "oklch(15% 0.008 260)",
+          "oklch(22% 0.009 260)",
+          "oklch(34% 0.01 260)",
+          "oklch(48% 0.01 260)",
+          "oklch(62% 0.009 260)",
+          "oklch(75% 0.007 260)",
+          "oklch(86% 0.005 260)",
+          "oklch(95% 0.003 260)"
+        ]
+      },
+      "nav-border": {
+        "role": "neutral",
+        "displayName": "Navigation Hairline",
+        "canonical": "#272b33",
+        "tonalRamp": [
+          "oklch(16% 0.012 260)",
+          "oklch(29% 0.015 260)",
+          "oklch(40% 0.016 260)",
+          "oklch(53% 0.014 260)",
+          "oklch(66% 0.012 260)",
+          "oklch(78% 0.009 260)",
+          "oklch(88% 0.006 260)",
+          "oklch(95% 0.003 260)"
+        ]
+      },
+      "nav-ink": {
+        "role": "neutral",
+        "displayName": "Navigation Off-White",
+        "canonical": "#f8f9fa",
+        "tonalRamp": [
+          "oklch(16% 0.004 250)",
+          "oklch(28% 0.005 250)",
+          "oklch(42% 0.006 250)",
+          "oklch(56% 0.006 250)",
+          "oklch(70% 0.005 250)",
+          "oklch(82% 0.004 250)",
+          "oklch(91% 0.003 250)",
+          "oklch(98% 0.002 250)"
+        ]
+      },
+      "nav-ink-muted": {
+        "role": "neutral",
+        "displayName": "Navigation Steel Muted",
+        "canonical": "#a1a8b3",
+        "tonalRamp": [
+          "oklch(17% 0.01 255)",
+          "oklch(29% 0.014 255)",
+          "oklch(43% 0.016 255)",
+          "oklch(57% 0.017 255)",
+          "oklch(73% 0.017 255)",
+          "oklch(83% 0.012 255)",
+          "oklch(91% 0.007 255)",
+          "oklch(96% 0.003 255)"
+        ]
+      },
+      "light-canvas": {
+        "role": "neutral",
+        "displayName": "Matte Off-White Canvas",
+        "canonical": "#f7f7f5",
+        "tonalRamp": [
+          "oklch(16% 0.003 105)",
+          "oklch(29% 0.004 105)",
+          "oklch(43% 0.005 105)",
+          "oklch(57% 0.005 105)",
+          "oklch(71% 0.004 105)",
+          "oklch(83% 0.004 105)",
+          "oklch(92% 0.003 105)",
+          "oklch(97% 0.003 105)"
+        ]
+      },
+      "light-card": {
+        "role": "neutral",
+        "displayName": "Clinical Paper White",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "oklch(15% 0 0)",
+          "oklch(28% 0 0)",
+          "oklch(42% 0 0)",
+          "oklch(56% 0 0)",
+          "oklch(70% 0 0)",
+          "oklch(82% 0 0)",
+          "oklch(92% 0 0)",
+          "oklch(99% 0 0)"
+        ]
+      },
+      "light-subtle": {
+        "role": "neutral",
+        "displayName": "Warm Stone Inset",
+        "canonical": "#f4f4f0",
+        "tonalRamp": [
+          "oklch(16% 0.005 102)",
+          "oklch(29% 0.006 102)",
+          "oklch(43% 0.007 102)",
+          "oklch(57% 0.007 102)",
+          "oklch(71% 0.006 102)",
+          "oklch(83% 0.006 102)",
+          "oklch(91% 0.005 102)",
+          "oklch(96% 0.005 102)"
+        ]
+      },
+      "light-hover": {
+        "role": "neutral",
+        "displayName": "Stone Hover Wash",
+        "canonical": "#ecece6",
+        "tonalRamp": [
+          "oklch(16% 0.006 102)",
+          "oklch(29% 0.008 102)",
+          "oklch(43% 0.009 102)",
+          "oklch(57% 0.009 102)",
+          "oklch(71% 0.008 102)",
+          "oklch(83% 0.008 102)",
+          "oklch(91% 0.007 102)",
+          "oklch(95% 0.006 102)"
+        ]
+      },
+      "light-active": {
+        "role": "neutral",
+        "displayName": "Selected Gate Yellow Tint",
+        "canonical": "#fef9c3",
+        "tonalRamp": [
+          "oklch(18% 0.025 100)",
+          "oklch(31% 0.045 100)",
+          "oklch(45% 0.06 100)",
+          "oklch(59% 0.065 100)",
+          "oklch(73% 0.065 100)",
+          "oklch(85% 0.06 100)",
+          "oklch(94% 0.055 100)",
+          "oklch(98% 0.03 100)"
+        ]
+      },
+      "light-border": {
+        "role": "neutral",
+        "displayName": "Light Hairline Rule",
+        "canonical": "#d8d8d2",
+        "tonalRamp": [
+          "oklch(16% 0.005 102)",
+          "oklch(29% 0.007 102)",
+          "oklch(43% 0.008 102)",
+          "oklch(57% 0.008 102)",
+          "oklch(71% 0.008 102)",
+          "oklch(83% 0.007 102)",
+          "oklch(90% 0.006 102)",
+          "oklch(96% 0.003 102)"
+        ]
+      },
+      "light-ink-secondary": {
+        "role": "neutral",
+        "displayName": "Operational Slate Ink",
+        "canonical": "#434a54",
+        "tonalRamp": [
+          "oklch(17% 0.012 255)",
+          "oklch(29% 0.016 255)",
+          "oklch(41% 0.018 255)",
+          "oklch(54% 0.017 255)",
+          "oklch(68% 0.014 255)",
+          "oklch(80% 0.01 255)",
+          "oklch(89% 0.006 255)",
+          "oklch(96% 0.003 255)"
+        ]
+      },
+      "light-ink-muted": {
+        "role": "neutral",
+        "displayName": "Operational Muted Ink",
+        "canonical": "#59616d",
+        "tonalRamp": [
+          "oklch(17% 0.011 255)",
+          "oklch(30% 0.015 255)",
+          "oklch(43% 0.018 255)",
+          "oklch(50% 0.018 255)",
+          "oklch(65% 0.015 255)",
+          "oklch(78% 0.011 255)",
+          "oklch(89% 0.006 255)",
+          "oklch(96% 0.003 255)"
+        ]
+      },
+      "dark-canvas": {
+        "role": "neutral",
+        "displayName": "Charcoal Dark Canvas",
+        "canonical": "#111315",
+        "tonalRamp": [
+          "oklch(15% 0.006 245)",
+          "oklch(24% 0.008 245)",
+          "oklch(37% 0.009 245)",
+          "oklch(51% 0.009 245)",
+          "oklch(65% 0.008 245)",
+          "oklch(77% 0.006 245)",
+          "oklch(88% 0.004 245)",
+          "oklch(95% 0.002 245)"
+        ]
+      },
+      "dark-subtle": {
+        "role": "neutral",
+        "displayName": "Dark Inset Surface",
+        "canonical": "#1f2228",
+        "tonalRamp": [
+          "oklch(16% 0.009 260)",
+          "oklch(25% 0.011 260)",
+          "oklch(38% 0.012 260)",
+          "oklch(52% 0.012 260)",
+          "oklch(66% 0.01 260)",
+          "oklch(78% 0.008 260)",
+          "oklch(88% 0.005 260)",
+          "oklch(95% 0.002 260)"
+        ]
+      },
+      "dark-hover": {
+        "role": "neutral",
+        "displayName": "Dark Hover Surface",
+        "canonical": "#252931",
+        "tonalRamp": [
+          "oklch(16% 0.011 260)",
+          "oklch(28% 0.014 260)",
+          "oklch(40% 0.015 260)",
+          "oklch(54% 0.014 260)",
+          "oklch(67% 0.011 260)",
+          "oklch(79% 0.008 260)",
+          "oklch(89% 0.005 260)",
+          "oklch(95% 0.002 260)"
+        ]
+      },
+      "dark-active": {
+        "role": "neutral",
+        "displayName": "Dark Selected Gate Wash",
+        "canonical": "#272415",
+        "tonalRamp": [
+          "oklch(17% 0.02 92)",
+          "oklch(27% 0.028 92)",
+          "oklch(39% 0.032 92)",
+          "oklch(53% 0.03 92)",
+          "oklch(67% 0.026 92)",
+          "oklch(79% 0.02 92)",
+          "oklch(89% 0.012 92)",
+          "oklch(95% 0.006 92)"
+        ]
+      },
+      "dark-border": {
+        "role": "neutral",
+        "displayName": "Dark Hairline Rule",
+        "canonical": "#2b303a",
+        "tonalRamp": [
+          "oklch(16% 0.013 260)",
+          "oklch(31% 0.017 260)",
+          "oklch(43% 0.018 260)",
+          "oklch(56% 0.016 260)",
+          "oklch(69% 0.013 260)",
+          "oklch(80% 0.009 260)",
+          "oklch(89% 0.006 260)",
+          "oklch(95% 0.003 260)"
+        ]
+      },
+      "dark-ink-primary": {
+        "role": "neutral",
+        "displayName": "Dark Primary Ink",
+        "canonical": "#f3f4f6",
+        "tonalRamp": [
+          "oklch(16% 0.004 255)",
+          "oklch(29% 0.005 255)",
+          "oklch(43% 0.006 255)",
+          "oklch(57% 0.006 255)",
+          "oklch(71% 0.005 255)",
+          "oklch(83% 0.004 255)",
+          "oklch(92% 0.003 255)",
+          "oklch(97% 0.003 255)"
+        ]
+      },
+      "dark-ink-secondary": {
+        "role": "neutral",
+        "displayName": "Dark Secondary Ink",
+        "canonical": "#c2c8d1",
+        "tonalRamp": [
+          "oklch(17% 0.009 255)",
+          "oklch(30% 0.012 255)",
+          "oklch(44% 0.014 255)",
+          "oklch(58% 0.014 255)",
+          "oklch(72% 0.013 255)",
+          "oklch(83% 0.011 255)",
+          "oklch(91% 0.007 255)",
+          "oklch(96% 0.003 255)"
+        ]
+      },
+      "dark-ink-muted": {
+        "role": "neutral",
+        "displayName": "Dark Muted Ink",
+        "canonical": "#9aa2af",
+        "tonalRamp": [
+          "oklch(17% 0.01 255)",
+          "oklch(30% 0.014 255)",
+          "oklch(44% 0.016 255)",
+          "oklch(58% 0.017 255)",
+          "oklch(71% 0.017 255)",
+          "oklch(82% 0.012 255)",
+          "oklch(91% 0.007 255)",
+          "oklch(96% 0.003 255)"
+        ]
+      },
+      "dark-series-input": {
+        "role": "neutral",
+        "displayName": "Dark Input Bar Slate",
+        "canonical": "#cbd5e1",
+        "tonalRamp": [
+          "oklch(17% 0.012 250)",
+          "oklch(30% 0.016 250)",
+          "oklch(44% 0.018 250)",
+          "oklch(58% 0.019 250)",
+          "oklch(73% 0.018 250)",
+          "oklch(86% 0.016 250)",
+          "oklch(93% 0.009 250)",
+          "oklch(97% 0.004 250)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display KPI Figure",
+        "purpose": "Monumental tabular headline metrics in the sticky Signal Band (31px), Turn-0 Doctor (28px), and compact /hud gauge (24px)."
+      },
+      "headline": {
+        "displayName": "Session Headline",
+        "purpose": "Active session title and route headings inside the Schiphol-Yellow Signal Band."
+      },
+      "title": {
+        "displayName": "Panel Title",
+        "purpose": "Operational panel headings such as Turn-by-Turn Context & Cache Profile, Verifiable Turn Ledger, and Agent Reconciliation Gate."
+      },
+      "body": {
+        "displayName": "Body Copy",
+        "purpose": "Base operational prose, empty-state explanations, privacy attestations, and panel descriptions."
+      },
+      "label": {
+        "displayName": "Label & Badge",
+        "purpose": "12px minimum floor for Signal Band labels, table column headers, provenance tags, and helper metadata."
+      },
+      "mono": {
+        "displayName": "Telemetry Monospace",
+        "purpose": "Tabular numeric alignment for reconciliation equations, live freshness pill, clearance badges, token columns, and USD ledgers."
+      }
+    },
+    "shadows": [
+      {
+        "name": "overlay-light",
+        "value": "0 10px 28px rgba(11, 11, 11, 0.18), 0 2px 6px rgba(11, 11, 11, 0.1)",
+        "purpose": "Floating fixed-position export popover menu and metric glossary tooltip on Light theme."
+      },
+      {
+        "name": "overlay-dark",
+        "value": "0 14px 36px rgba(0, 0, 0, 0.52), 0 3px 10px rgba(0, 0, 0, 0.34)",
+        "purpose": "Floating fixed-position export popover menu and metric glossary tooltip on Dark theme."
+      }
+    ],
+    "motion": [
+      {
+        "name": "duration-fast",
+        "value": "120ms",
+        "purpose": "Interactive history table row hover response."
+      },
+      {
+        "name": "duration-standard",
+        "value": "150ms",
+        "purpose": "Navigation tabs, buttons, Agent Reconciliation Gate rows, and disclosure chevron rotation."
+      },
+      {
+        "name": "duration-meter",
+        "value": "220ms",
+        "purpose": "200K cliff progress bar and Agent Reconciliation Gate cost-share fill width updates."
+      },
+      {
+        "name": "ease-standard",
+        "value": "ease",
+        "purpose": "Crisp default easing for color, border, and transform transitions."
+      },
+      {
+        "name": "ease-meter",
+        "value": "cubic-bezier(0.22, 1, 0.36, 1)",
+        "purpose": "Decelerating instrument ease for live 200K cliff and share gauge tracks."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "0.01ms",
+        "purpose": "Global collapse of transition and animation durations under prefers-reduced-motion: reduce."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "hud",
+        "value": "300px"
+      },
+      {
+        "name": "xs",
+        "value": "520px"
+      },
+      {
+        "name": "sm",
+        "value": "840px"
+      },
+      {
+        "name": "md",
+        "value": "960px"
+      },
+      {
+        "name": "lg",
+        "value": "1180px"
+      },
+      {
+        "name": "max-container",
+        "value": "1380px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Sign-Black Topbar Navigation",
+      "kind": "nav",
+      "refersTo": "nav-topbar",
+      "description": "Permanent 48px Sign-Black navigation rail with Local Only provenance pill, yellow-underlined active route tab, and live freshness indicator.",
+      "html": "<header class=\"ds-topbar\"><div class=\"ds-topbar-left\"><span class=\"ds-brand\"><svg width=\"20\" height=\"20\" viewBox=\"0 0 128 128\" fill=\"none\" aria-hidden=\"true\"><rect width=\"128\" height=\"128\" rx=\"18\" fill=\"#F5C518\"/><rect x=\"4\" y=\"4\" width=\"120\" height=\"120\" rx=\"14\" stroke=\"#0B0B0B\" stroke-width=\"4\"/><path d=\"M22 72H40L52 38L66 86L78 56H104\" stroke=\"#0B0B0B\" stroke-width=\"9\" stroke-linecap=\"square\" stroke-linejoin=\"miter\"/><path d=\"M92 42L108 56L92 70\" stroke=\"#0B0B0B\" stroke-width=\"9\" stroke-linecap=\"square\" stroke-linejoin=\"miter\"/></svg><span>Antigravity Tracer</span><span class=\"ds-local-pill\">Local Only</span></span><nav class=\"ds-tabs\"><a href=\"#\" class=\"ds-nav-tab ds-is-active\">Live Session</a><a href=\"#\" class=\"ds-nav-tab\">History</a><a href=\"#\" class=\"ds-nav-tab\">Rate Card &amp; Doctor</a></nav></div><span class=\"ds-status-pill\"><span class=\"ds-status-dot\"></span>Live · Updated 1s</span></header>",
+      "css": ".ds-topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 0 20px; background: var(--nav-bg, #0b0b0b); color: var(--nav-ink, #f8f9fa); border-bottom: 1px solid var(--nav-border, #272b33); font-family: var(--font-sans, \"Source Sans 3\", sans-serif); } .ds-topbar-left { display: flex; align-items: center; gap: 18px; } .ds-brand { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; font-size: 14px; letter-spacing: -0.01em; } .ds-local-pill { padding: 2px 7px; border-radius: var(--radius-sm, 4px); font-size: 12px; font-weight: 600; background: #1a2e2a; color: #5eead4; border: 1px solid rgba(94, 234, 212, 0.3); } .ds-tabs { display: inline-flex; align-items: stretch; gap: 4px; height: 48px; } .ds-nav-tab { display: inline-flex; align-items: center; padding: 0 11px; text-decoration: none; font-size: 13px; font-weight: 500; color: var(--nav-ink-muted, #a1a8b3); border-bottom: 3px solid transparent; transition: color 150ms ease, border-color 150ms ease; } .ds-nav-tab:hover { color: var(--nav-ink, #f8f9fa); } .ds-nav-tab.ds-is-active { color: var(--signal-yellow, #f5c518); font-weight: 700; border-bottom-color: var(--signal-yellow, #f5c518); } .ds-nav-tab:focus-visible { outline: 2px solid var(--signal-yellow, #f5c518); outline-offset: -2px; } .ds-status-pill { display: inline-flex; align-items: center; gap: 6px; min-width: 142px; min-height: 30px; padding: 5px 10px; border-radius: var(--radius-sm, 4px); border: 1px solid var(--nav-border, #272b33); background: var(--nav-surface, #181a1e); color: var(--nav-ink, #f8f9fa); font-family: var(--font-mono, ui-monospace, monospace); font-variant-numeric: tabular-nums; font-size: 12px; } .ds-status-dot { width: 7px; height: 7px; border-radius: 50%; background: #2dd4bf; }"
+    },
+    {
+      "name": "Schiphol-Yellow Signal Band",
+      "kind": "custom",
+      "refersTo": "signal-band",
+      "description": "Signature sticky wayfinding band pairing inset black pictogram, CLEAR/WATCH/CLIFF status, Parent+Subagent equation, and 200K cliff gauge.",
+      "html": "<section class=\"ds-signal-band\"><div class=\"ds-signal-cell ds-first\"><div class=\"ds-signal-row\"><span class=\"ds-pictogram\" aria-hidden=\"true\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\"><path d=\"M3 8h10m0 0L9.2 4.2M13 8l-3.8 3.8\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"square\"/></svg></span><span class=\"ds-clearance\">CLEAR</span><strong class=\"ds-signal-heading\">Refactor Billing Engine</strong></div><div class=\"ds-signal-eq\">Parent $0.412 (28.4%) + 3 subs $1.038 (71.6%) = $1.450</div></div><div class=\"ds-signal-cell\"><div class=\"ds-signal-label-row\"><span class=\"ds-signal-label\">200K Cliff Fill</span><span class=\"ds-signal-tag\">Healthy</span></div><div class=\"ds-signal-fig-line\"><span class=\"ds-signal-fig\">128.4K</span><span class=\"ds-signal-unit\">/ 200K</span><span class=\"ds-signal-pct\">64.2%</span></div><div class=\"ds-signal-track\"><div class=\"ds-signal-fill\" style=\"width:64.2%\"></div><span class=\"ds-signal-tick\" style=\"left:75%\"></span><span class=\"ds-signal-tick ds-crit\" style=\"left:90%\"></span></div></div></section>",
+      "css": ".ds-signal-band { display: grid; grid-template-columns: 1.75fr 1fr; align-items: center; padding: 13px 20px; background: var(--signal-yellow, #f5c518); color: var(--signal-ink, #0b0b0b); border-bottom: 2px solid var(--signal-ink, #0b0b0b); font-family: var(--font-sans, \"Source Sans 3\", sans-serif); } .ds-signal-cell { padding: 2px 16px; border-left: 1px solid var(--signal-rule, rgba(11, 11, 11, 0.22)); min-width: 0; } .ds-signal-cell.ds-first { padding-left: 0; border-left: none; } .ds-signal-row { display: flex; align-items: center; gap: 8px; } .ds-pictogram { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: var(--radius-sm, 4px); background: var(--signal-ink, #0b0b0b); color: #ffffff; flex-shrink: 0; } .ds-clearance { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: var(--radius-sm, 4px); background: var(--signal-ink, #0b0b0b); color: var(--signal-yellow, #f5c518); font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; font-weight: 700; letter-spacing: 0.04em; } .ds-signal-heading { font-size: 19px; font-weight: 800; letter-spacing: -0.02em; line-height: 1.18; } .ds-signal-eq { margin-top: 5px; font-family: var(--font-mono, ui-monospace, monospace); font-variant-numeric: tabular-nums; font-size: 12px; font-weight: 700; } .ds-signal-label-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; } .ds-signal-label { font-size: 12px; font-weight: 700; color: var(--signal-ink-muted, #2d2608); } .ds-signal-tag { padding: 1px 6px; border-radius: var(--radius-sm, 4px); background: var(--signal-ink, #0b0b0b); color: #ffffff; font-size: 12px; font-weight: 700; } .ds-signal-fig-line { display: flex; align-items: baseline; gap: 6px; margin-top: 2px; } .ds-signal-fig { font-size: 31px; font-weight: 800; letter-spacing: -0.025em; line-height: 1.05; font-variant-numeric: tabular-nums; } .ds-signal-unit { font-family: var(--font-mono, ui-monospace, monospace); font-size: 13px; font-weight: 700; color: var(--signal-ink-muted, #2d2608); } .ds-signal-pct { margin-left: auto; font-family: var(--font-mono, ui-monospace, monospace); font-size: 13px; font-weight: 800; } .ds-signal-track { position: relative; height: 7px; margin-top: 6px; border-radius: 3px; background: rgba(11, 11, 11, 0.2); overflow: hidden; } .ds-signal-fill { height: 100%; background: var(--signal-ink, #0b0b0b); transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1); } .ds-signal-tick { position: absolute; top: 0; bottom: 0; width: 2px; background: rgba(11, 11, 11, 0.45); } .ds-signal-tick.ds-crit { background: #b91c1c; }"
+    },
+    {
+      "name": "Agent Reconciliation Gate Row",
+      "kind": "custom",
+      "refersTo": "gate-row",
+      "description": "Interactive parent/subagent reconciliation row switching the timeline and turn ledger in place with 2px black active framing and share bar.",
+      "html": "<div class=\"ds-gate-stack\"><button type=\"button\" class=\"ds-gate-row ds-is-selected\"><span class=\"ds-gate-icon\" aria-hidden=\"true\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\"><rect x=\"3\" y=\"3\" width=\"10\" height=\"10\" stroke=\"currentColor\" stroke-width=\"1.8\"/></svg></span><span class=\"ds-gate-info\"><span class=\"ds-gate-name\">Parent · Root Session</span><span class=\"ds-gate-meta\">12 turns · Peak 128.4K · Warm 88.2%</span><span class=\"ds-gate-track\"><span class=\"ds-gate-fill\" style=\"width:28.4%\"></span></span></span><span class=\"ds-gate-cost-col\"><span class=\"ds-gate-cost\">$0.412</span><span class=\"ds-gate-share\">28.4%</span></span><span class=\"ds-gate-arrow\" aria-hidden=\"true\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\"><path d=\"M3 8h10m0 0L9.2 4.2M13 8l-3.8 3.8\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"square\"/></svg></span></button><button type=\"button\" class=\"ds-gate-row\"><span class=\"ds-gate-icon\" aria-hidden=\"true\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\"><path d=\"M4 3v6h8m0 0l-2.8-2.8M12 9l-2.8 2.8\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"square\"/></svg></span><span class=\"ds-gate-info\"><span class=\"ds-gate-name\">Subagent · Test Runner</span><span class=\"ds-gate-meta\">18 turns · Peak 164.0K · Warm 82.4%</span><span class=\"ds-gate-track\"><span class=\"ds-gate-fill\" style=\"width:71.6%\"></span></span></span><span class=\"ds-gate-cost-col\"><span class=\"ds-gate-cost\">$1.038</span><span class=\"ds-gate-share\">71.6%</span></span><span class=\"ds-gate-arrow\" aria-hidden=\"true\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 16 16\" fill=\"none\"><path d=\"M3 8h10m0 0L9.2 4.2M13 8l-3.8 3.8\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"square\"/></svg></span></button></div>",
+      "css": ".ds-gate-stack { display: flex; flex-direction: column; gap: 8px; font-family: var(--font-sans, \"Source Sans 3\", sans-serif); } .ds-gate-row { width: 100%; display: grid; grid-template-columns: 24px minmax(0, 1fr) auto 18px; align-items: center; gap: 10px; padding: 10px 12px; border-radius: var(--radius-sm, 4px); border: 1px solid var(--border-subtle, #d8d8d2); background: var(--surface-subtle, #f4f4f0); color: var(--ink-primary, #0b0b0b); text-align: left; cursor: pointer; transition: border-color 150ms ease, background-color 150ms ease; } .ds-gate-row:hover { border-color: var(--ink-primary, #0b0b0b); background: var(--surface-hover, #ecece6); } .ds-gate-row:focus-visible { outline: 2px solid var(--signal-yellow, #f5c518); outline-offset: 2px; } .ds-gate-row.ds-is-selected { border: 2px solid var(--border-strong, #0b0b0b); background: var(--surface-active, #fef9c3); padding: 9px 11px; } .ds-gate-icon { width: 24px; height: 24px; border-radius: var(--radius-sm, 4px); background: var(--nav-bg, #0b0b0b); color: #ffffff; display: inline-flex; align-items: center; justify-content: center; } .ds-gate-row.ds-is-selected .ds-gate-icon { background: var(--signal-yellow, #f5c518); color: var(--signal-ink, #0b0b0b); } .ds-gate-info { display: block; min-width: 0; } .ds-gate-name { display: block; font-size: 13px; font-weight: 700; } .ds-gate-meta { display: block; margin-top: 2px; font-family: var(--font-mono, ui-monospace, monospace); font-variant-numeric: tabular-nums; font-size: 12px; color: var(--ink-secondary, #434a54); } .ds-gate-track { display: block; width: 100%; height: 5px; margin-top: 6px; border-radius: 2px; background: var(--border-subtle, #d8d8d2); overflow: hidden; } .ds-gate-fill { display: block; height: 100%; background: var(--series-cache, #0f766e); transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1); } .ds-gate-row.ds-is-selected .ds-gate-fill { background: var(--ink-primary, #0b0b0b); } .ds-gate-cost-col { display: flex; flex-direction: column; align-items: flex-end; font-family: var(--font-mono, ui-monospace, monospace); font-variant-numeric: tabular-nums; } .ds-gate-cost { font-size: 14px; font-weight: 800; } .ds-gate-share { font-size: 12px; color: var(--ink-muted, #59616d); } .ds-gate-arrow { display: inline-flex; color: var(--ink-muted, #59616d); } .ds-gate-row.ds-is-selected .ds-gate-arrow { color: var(--ink-primary, #0b0b0b); }"
+    },
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "High-contrast primary action trigger (Sign Black on Light theme, Signal Yellow on Dark theme) for saving rate cards or opening full console.",
+      "html": "<button type=\"button\" class=\"ds-btn-primary\">Save Rate Card</button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 14px; border-radius: var(--radius-sm, 4px); background: var(--accent-primary, #0b0b0b); border: 1px solid var(--accent-primary, #0b0b0b); color: var(--accent-primary-ink, #ffffff); font-family: var(--font-sans, \"Source Sans 3\", sans-serif); font-size: 13px; font-weight: 700; cursor: pointer; transition: background-color 150ms ease, border-color 150ms ease; } .ds-btn-primary:hover { background: var(--accent-primary-hover, #23272e); border-color: var(--accent-primary-hover, #23272e); } .ds-btn-primary:focus-visible { outline: 2px solid var(--signal-yellow, #f5c518); outline-offset: 2px; }"
+    },
+    {
+      "name": "Signal Accent Export Button",
+      "kind": "button",
+      "refersTo": "button-accent",
+      "description": "Topbar Signal-Yellow CTA triggering the sanitized local report export menu (.md, .json, .csv).",
+      "html": "<button type=\"button\" class=\"ds-btn-accent\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 16 16\" fill=\"none\" aria-hidden=\"true\"><path d=\"M8 2.5v7.5m0 0L5.2 7.2M8 10l2.8-2.8M2.5 12.5h11\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"square\"/></svg><span>Export</span></button>",
+      "css": ".ds-btn-accent { display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 30px; padding: 0 9px; border-radius: var(--radius-sm, 4px); background: var(--signal-yellow, #f5c518); border: 1px solid var(--signal-yellow, #f5c518); color: var(--signal-ink, #0b0b0b); font-family: var(--font-sans, \"Source Sans 3\", sans-serif); font-size: 12px; font-weight: 700; cursor: pointer; transition: background-color 150ms ease, border-color 150ms ease; } .ds-btn-accent:hover { background: var(--signal-yellow-hover, #e5b60e); border-color: var(--signal-yellow-hover, #e5b60e); } .ds-btn-accent:focus-visible { outline: 2px solid var(--signal-yellow, #f5c518); outline-offset: 2px; }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Calm hairline-bordered secondary trigger for rescanning transcripts or resetting pricing defaults.",
+      "html": "<button type=\"button\" class=\"ds-btn-secondary\">Reset Defaults</button>",
+      "css": ".ds-btn-secondary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 34px; padding: 0 14px; border-radius: var(--radius-sm, 4px); background: var(--surface-card, #ffffff); border: 1px solid var(--border-subtle, #d8d8d2); color: var(--ink-primary, #0b0b0b); font-family: var(--font-sans, \"Source Sans 3\", sans-serif); font-size: 13px; font-weight: 700; cursor: pointer; transition: background-color 150ms ease, border-color 150ms ease; } .ds-btn-secondary:hover { background: var(--surface-hover, #ecece6); border-color: var(--ink-primary, #0b0b0b); } .ds-btn-secondary:focus-visible { outline: 2px solid var(--signal-yellow, #f5c518); outline-offset: 2px; }"
+    },
+    {
+      "name": "Provenance & Clearance Chips",
+      "kind": "chip",
+      "refersTo": "provenance-tag-measured",
+      "description": "Rectangular 4px tags separating Measured transcript truth from Estimated heuristics alongside Signal Band clearance codes.",
+      "html": "<div class=\"ds-chip-row\"><span class=\"ds-chip-clear\">CLEAR</span><span class=\"ds-chip-cliff\">CLIFF</span><span class=\"ds-chip-measured\">Measured Tokens</span><span class=\"ds-chip-estimated\">Estimated · Byte Ratio</span></div>",
+      "css": ".ds-chip-row { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; font-family: var(--font-sans, \"Source Sans 3\", sans-serif); } .ds-chip-clear, .ds-chip-cliff { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: var(--radius-sm, 4px); font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; font-weight: 700; letter-spacing: 0.04em; } .ds-chip-clear { background: var(--signal-ink, #0b0b0b); color: var(--signal-yellow, #f5c518); } .ds-chip-cliff { background: #b91c1c; color: #ffffff; } .ds-chip-measured, .ds-chip-estimated { display: inline-flex; align-items: center; padding: 2px 7px; border-radius: var(--radius-sm, 4px); font-size: 12px; font-weight: 700; } .ds-chip-measured { background: var(--status-ok-bg, #e6f6f4); color: var(--status-ok, #0f766e); } .ds-chip-estimated { background: var(--status-warn-bg, #ffedd5); color: var(--status-warn, #9a3412); }"
+    },
+    {
+      "name": "Operational Input Field",
+      "kind": "input",
+      "refersTo": "control-input",
+      "description": "Flat 4px-radius text and numeric field for local session search, budget thresholds, and rate-card overrides.",
+      "html": "<div class=\"ds-field\"><label class=\"ds-field-label\" for=\"ds-budget-input\">Max Session USD</label><input id=\"ds-budget-input\" type=\"number\" step=\"0.25\" value=\"5.00\" class=\"ds-control-input\" /></div>",
+      "css": ".ds-field { display: flex; flex-direction: column; gap: 5px; max-width: 240px; font-family: var(--font-sans, \"Source Sans 3\", sans-serif); } .ds-field-label { font-size: 12px; font-weight: 700; color: var(--ink-secondary, #434a54); } .ds-control-input { width: 100%; height: 34px; padding: 0 10px; border-radius: var(--radius-sm, 4px); border: 1px solid var(--border-subtle, #d8d8d2); background: var(--surface-card, #ffffff); color: var(--ink-primary, #0b0b0b); font-family: var(--font-mono, ui-monospace, monospace); font-variant-numeric: tabular-nums; font-size: 13px; } .ds-control-input:focus { border-color: var(--ink-primary, #0b0b0b); } .ds-control-input:focus-visible { outline: 2px solid var(--signal-yellow, #f5c518); outline-offset: 2px; }"
+    },
+    {
+      "name": "Operational Panel Card",
+      "kind": "card",
+      "refersTo": "panel",
+      "description": "Flat 8px-radius ledger panel framed by a 1px hairline border with title, provenance tag, and count badge.",
+      "html": "<section class=\"ds-panel\"><div class=\"ds-panel-header\"><div class=\"ds-panel-title-group\"><h2 class=\"ds-panel-title\">Measured Tokens by Model</h2><span class=\"ds-panel-prov\">Exact Transcript Sums</span></div><span class=\"ds-panel-badge\">2 models</span></div><p class=\"ds-panel-body\">Exact prompt, cache-read, and output totals summed verbatim from local session transcripts on 127.0.0.1.</p></section>",
+      "css": ".ds-panel { background: var(--surface-card, #ffffff); border: 1px solid var(--border-subtle, #d8d8d2); border-radius: var(--radius-md, 8px); padding: 16px 18px; color: var(--ink-primary, #0b0b0b); font-family: var(--font-sans, \"Source Sans 3\", sans-serif); } .ds-panel-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; } .ds-panel-title-group { display: flex; align-items: center; gap: 10px; } .ds-panel-title { margin: 0; font-size: 15px; font-weight: 700; letter-spacing: -0.01em; } .ds-panel-prov { padding: 2px 7px; border-radius: var(--radius-sm, 4px); background: var(--status-ok-bg, #e6f6f4); color: var(--status-ok, #0f766e); font-size: 12px; font-weight: 700; } .ds-panel-badge { padding: 2px 8px; border-radius: var(--radius-sm, 4px); border: 1px solid var(--border-subtle, #d8d8d2); background: var(--surface-subtle, #f4f4f0); color: var(--ink-secondary, #434a54); font-family: var(--font-mono, ui-monospace, monospace); font-size: 12px; font-weight: 600; } .ds-panel-body { margin: 0; font-size: 13px; line-height: 1.45; color: var(--ink-secondary, #434a54); }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Signal Band Wayfinder",
+    "overview": "Antigravity Tracer applies international airport concourse wayfinding to local-only AI session telemetry and FinOps auditing. Rather than scattering metrics across generic white SaaS cards, the interface pins every critical decision—clearance status, the exact `Parent + Subagents = Total` reconciliation equation, 200K long-context cliff headroom, and warm prompt cache efficiency—into one unmistakable Schiphol-yellow sticky status band directly beneath a permanent Sign-Black navigation bar.\n\nBelow that high-visibility wayfinding header, the operational workspace drops into calm, clinical ledger restraint. Matte off-white light surfaces and charcoal dark surfaces share crisp 1px hairlines, 2px structural borders on table headers and active inspection frames, black inset square pictograms with white geometric vectors, and strictly tabular numeric columns. Every asset—including the variable Source Sans 3 typeface and inline vector charts—is self-hosted and embedded locally on `127.0.0.1` with zero external network requests or CDN dependencies.\n\nThe system explicitly rejects decorative blur or glassmorphism, pastel gradients, multi-shadow elevation stacks, emoji icons, and eyebrow kickers above headings. Visual authority comes from disciplined color zoning, honest separation between `Measured` transcript counts and `Estimated` attributions, and layout stability under 1-second live SSE updates.",
+    "keyCharacteristics": [
+      "Permanent Sign-Black navigation bar paired with a full-width sticky Schiphol-Yellow Signal Band that communicates clearance (`CLEAR`, `WATCH`, `CLIFF`, `DEMO`) within three seconds.",
+      "Crisp Light (`data-theme=\"light\"`) and Dark (`data-theme=\"dark\"`) operational workspace parity with host IDE theme synchronization.",
+      "Black inset square pictograms with white geometric inline SVG arrows and telemetry emblems, never emoji or icon fonts.",
+      "Self-hosted humanist grotesque sans-serif (`Source Sans 3` variable WOFF2) paired with system monospace and strict `tabular-nums` alignment across every live figure.",
+      "Flat, hairline-bordered operational panels at rest, reserving drop shadows exclusively for fixed-position floating portals."
+    ],
+    "rules": [
+      {
+        "name": "The Signal Band Reserve Rule",
+        "body": "Schiphol Signal Yellow (`#f5c518`) never fills body panels, chart bars, or generic cards; it is strictly reserved for wayfinding bands, active state markers, focus rings, and primary accent triggers so its glare retains immediate operational urgency.",
+        "section": "colors"
+      },
+      {
+        "name": "The Semantic Series Rule",
+        "body": "Teal always means cached efficiency or verified measurements, Red always means 200K cliff breach or tool errors, and Amber always means warning thresholds or estimated heuristics; never swap these hues across views or themes.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Lock Rule",
+        "body": "Every live counter, cost figure, percentage, table numeric column, and 1-second freshness clock uses `font-variant-numeric: tabular-nums` so numbers align vertically and never jitter horizontally during SSE ticks.",
+        "section": "typography"
+      },
+      {
+        "name": "The 12px Floor Rule",
+        "body": "No HTML label, badge, table header, or metadata string drops below `12px` (`0.75rem`), ensuring immediate legibility in both desktop browsers and `300px` IDE sidecar panes.",
+        "section": "typography"
+      },
+      {
+        "name": "The Flat-Workspace Rule",
+        "body": "Operational panels, KPI bands, tables, and interactive rows never use `box-shadow` at rest or on hover; borders (`1px` subtle, `2px` strong) and tonal surface shifts do all structural work.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do keep Schiphol Signal Yellow (`#f5c518`) strictly scoped to the sticky Signal Band, compact `/hud` clearance header, active navigation/selection accents, Export CTA, and keyboard focus rings.",
+      "Do pair every numeric figure, token count, USD cell, and 1-second freshness timer with `tabular-nums` and fixed-width containers where live updates occur (`min-width: 142px` on the live status pill) so SSE ticks cause zero layout shift.",
+      "Do label data provenance explicitly on every analytical surface (`Measured Tokens` in Cache Teal versus `Estimated · Byte Ratio` in Caution Amber) and maintain `Parent + Subagents = Total` reconciliation to `100.0%`.",
+      "Do serve every typeface (`Source Sans 3` variable WOFF2), emblem, and inline SVG chart locally from embedded assets on `127.0.0.1` with full Light and Dark theme parity and WCAG AA contrast.",
+      "Do preserve open disclosures, inspected subagent selection, scroll position, and dirty rate-card or budget form inputs across 1-second live SSE updates."
+    ],
+    "donts": [
+      "Don't apply drop shadows to operational panels, KPI cells, tables, or Agent Reconciliation Gate rows; shadows belong strictly to fixed-position floating overlays (`--shadow-overlay`).",
+      "Don't introduce external CDNs, remote font stylesheets, outbound telemetry beacons, glassmorphism/backdrop blurs, decorative gradients, eyebrow kickers above headings, or unicode emojis in place of inline geometric SVG pictograms.",
+      "Don't drop HTML labels, badges, or table headers below the `12px` floor or allow horizontal overflow inside the `300px` compact `/hud` sidebar.",
+      "Don't repurpose Cliff Red (`#dc2626` / `#b91c1c`) or Cache Teal (`#0f766e` / `#14b8a6`) for generic branding or non-semantic decoration."
+    ]
+  }
+}

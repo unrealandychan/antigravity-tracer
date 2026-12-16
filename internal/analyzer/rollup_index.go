@@ -24,7 +24,7 @@ import (
 	"github.com/unrealandychan/antigravity-tracer/internal/pricing"
 )
 
-const rollupIndexVersion = 5
+const rollupIndexVersion = 6
 
 var (
 	gitCheckoutBranchRe = regexp.MustCompile(`(?m)\bgit\s+(?:checkout\s+-[bB]|switch\s+-[cC])\s+['"]?([A-Za-z0-9._/@-]+)['"]?`)
@@ -738,6 +738,9 @@ func applyLineToRecord(rec *SessionSummaryRecord, line []byte, loc *time.Locatio
 			rec.Tail.PendingTools = append(rec.Tail.PendingTools, pt)
 		}
 
+	case "ERROR_MESSAGE":
+		rec.ToolErrors++
+
 	default:
 		if len(rec.Tail.PendingTools) > 0 {
 			pt := rec.Tail.PendingTools[0]
@@ -745,7 +748,7 @@ func applyLineToRecord(rec *SessionSummaryRecord, line []byte, loc *time.Locatio
 
 			outBytes := int64(len(step.Content))
 			estTok := int64(math.Round(float64(outBytes) / 4.0))
-			isErr := strings.EqualFold(step.Status, "ERROR")
+			isErr := isToolResultError(step.Status, step.Content)
 			isTrunc := len(step.TruncatedFields) > 0
 			if isErr {
 				rec.ToolErrors++
@@ -756,7 +759,7 @@ func applyLineToRecord(rec *SessionSummaryRecord, line []byte, loc *time.Locatio
 					rec.Tail.ActiveTruncTokens += int64(math.Round(float64(outBytes-16384) / 4.0))
 				}
 			}
-			if pt.IsDupRead {
+			if pt.IsDupRead && !isErr && outBytes >= 256 {
 				rec.DuplicateReads++
 				rec.DuplicateReadTokens += estTok
 				rec.Tail.ActiveDupTokens += estTok
@@ -2232,146 +2235,406 @@ func buildDemoAccountFinops(dataDir, scopeWindow string) models.AccountFinops {
 	if dp.Cwd != nil && *dp.Cwd != "" {
 		cwd = *dp.Cwd
 	}
-	warm := 83.4
-	todayBucket := models.AccountWindowBucket{
-		SessionCount:               1,
-		Generations:                dp.Summary.Generations,
-		SubagentCount:              dp.Summary.SubagentCount,
-		ToolCallCount:              dp.Summary.ToolCallCount,
-		ToolErrorCount:             dp.Summary.ToolErrorCount,
-		TotalNewInputTokens:        dp.Summary.TotalNewInputTokens,
-		TotalCacheReadTokens:       dp.Summary.TotalCacheReadTokens,
-		TotalPromptTokens:          dp.Summary.TotalPromptTokens,
-		TotalOutputTokens:          dp.Summary.TotalOutputTokens,
-		ActualCostUSD:              dp.Summary.ActualCostUSD,
-		ParentCostUSD:              dp.Summary.ParentCostUSD,
-		SubagentCostUSD:            dp.Summary.SubagentCostUSD,
-		ListBaselineCostUSD:        dp.Summary.ListBaselineCostUSD,
-		CacheSavingsUSD:            dp.Summary.CacheSavingsUSD,
-		CacheSavingsPct:            dp.Summary.CacheSavingsPct,
-		OverallCacheHitRate:        dp.Summary.OverallCacheHitRate,
-		FlashRightSizePotentialUSD: dp.Summary.FlashRightSizePotentialUSD,
-	}
-	scaleBucket := func(mult int) models.AccountWindowBucket {
-		f := float64(mult)
-		return models.AccountWindowBucket{
-			SessionCount:               mult,
-			Generations:                dp.Summary.Generations * mult,
-			SubagentCount:              dp.Summary.SubagentCount * mult,
-			ToolCallCount:              dp.Summary.ToolCallCount * mult,
-			ToolErrorCount:             dp.Summary.ToolErrorCount * mult,
-			TotalNewInputTokens:        dp.Summary.TotalNewInputTokens * int64(mult),
-			TotalCacheReadTokens:       dp.Summary.TotalCacheReadTokens * int64(mult),
-			TotalPromptTokens:          dp.Summary.TotalPromptTokens * int64(mult),
-			TotalOutputTokens:          dp.Summary.TotalOutputTokens * int64(mult),
-			ActualCostUSD:              pricing.RoundUSD(dp.Summary.ActualCostUSD * f),
-			ParentCostUSD:              pricing.RoundUSD(dp.Summary.ParentCostUSD * f),
-			SubagentCostUSD:            pricing.RoundUSD(dp.Summary.SubagentCostUSD * f),
-			ListBaselineCostUSD:        pricing.RoundUSD(dp.Summary.ListBaselineCostUSD * f),
-			CacheSavingsUSD:            pricing.RoundUSD(dp.Summary.CacheSavingsUSD * f),
-			CacheSavingsPct:            dp.Summary.CacheSavingsPct,
-			OverallCacheHitRate:        dp.Summary.OverallCacheHitRate,
-			FlashRightSizePotentialUSD: pricing.RoundUSD(dp.Summary.FlashRightSizePotentialUSD * f),
+	now := time.Now().UTC()
+
+	type demoSessSpec struct {
+		row           models.AccountSessionRow
+		daysAgo       int
+		newIn         int64
+		cacheRead     int64
+		outTok        int64
+		parentCost    float64
+		subCost       float64
+		listCost      float64
+		toolCalls     int
+		toolErrors    int
+		tierBreakdown map[string]struct {
+			gens   int
+			prompt int64
+			out    int64
+			cost   float64
+			save   float64
 		}
 	}
-	d7 := scaleBucket(4)
-	d30 := scaleBucket(9)
-	allB := scaleBucket(12)
-	active := allB
+
+	s0Tiers := make(map[string]struct {
+		gens   int
+		prompt int64
+		out    int64
+		cost   float64
+		save   float64
+	})
+	for _, m := range dp.ModelBreakdown {
+		b := s0Tiers[m.TierID]
+		b.gens += m.Generations
+		b.prompt += m.PromptTokens
+		b.out += m.OutputTokens
+		b.cost = pricing.RoundUSD(b.cost + m.RateCardCostUSD)
+		s0Tiers[m.TierID] = b
+	}
+	if b, ok := s0Tiers["pro"]; ok {
+		b.save = pricing.RoundUSD(dp.Summary.CacheSavingsUSD * 0.62)
+		s0Tiers["pro"] = b
+	}
+	if b, ok := s0Tiers["balanced-medium"]; ok {
+		b.save = pricing.RoundUSD(dp.Summary.CacheSavingsUSD * 0.28)
+		s0Tiers["balanced-medium"] = b
+	}
+	if b, ok := s0Tiers["flash"]; ok {
+		b.save = pricing.RoundUSD(dp.Summary.CacheSavingsUSD * 0.10)
+		s0Tiers["flash"] = b
+	}
+
+	specs := []demoSessSpec{
+		{
+			daysAgo:    0,
+			newIn:      dp.Summary.TotalNewInputTokens,
+			cacheRead:  dp.Summary.TotalCacheReadTokens,
+			outTok:     dp.Summary.TotalOutputTokens,
+			parentCost: dp.Summary.ParentCostUSD,
+			subCost:    dp.Summary.SubagentCostUSD,
+			listCost:   dp.Summary.ListBaselineCostUSD,
+			toolCalls:  dp.Summary.ToolCallCount,
+			toolErrors: dp.Summary.ToolErrorCount,
+			tierBreakdown: s0Tiers,
+			row: models.AccountSessionRow{
+				ConversationID:      cid,
+				Title:               dp.Title,
+				Cwd:                 cwd,
+				GitBranch:           dp.GitBranch,
+				HeadSHA:             dp.HeadSHA,
+				BranchSource:        "hook",
+				UpdatedAt:           dp.GeneratedAt,
+				ActiveModel:         dp.ActiveModel,
+				UserTurns:           dp.Summary.UserTurns,
+				Generations:         dp.Summary.Generations,
+				SubagentCount:       dp.Summary.SubagentCount,
+				TotalPromptTokens:   dp.Summary.TotalPromptTokens,
+				OverallCacheHitRate: dp.Summary.OverallCacheHitRate,
+				WarmCacheHitPct:     dp.Summary.WarmCacheHitRate,
+				ActualCostUSD:       dp.Summary.ActualCostUSD,
+				CacheSavingsUSD:     dp.Summary.CacheSavingsUSD,
+				WasteUSD:            dp.WasteLedger.TotalWasteUSD,
+				IsoFlashCostUSD:     dp.Summary.IsoFlashCostUSD,
+				IsoProCostUSD:       dp.Summary.IsoProCostUSD,
+				PricingConfidence:   "exact",
+				Grade:               dp.Governance.Grade,
+				Score:               dp.Governance.Score,
+			},
+		},
+		{
+			daysAgo:    1,
+			newIn:      53768,
+			cacheRead:  232232,
+			outTok:     6800,
+			parentCost: 0.1290,
+			subCost:    0.0190,
+			listCost:   0.3400,
+			toolCalls:  19,
+			toolErrors: 0,
+			tierBreakdown: map[string]struct {
+				gens   int
+				prompt int64
+				out    int64
+				cost   float64
+				save   float64
+			}{
+				"pro":   {gens: 11, prompt: 224000, out: 5400, cost: 0.1290, save: 0.1680},
+				"flash": {gens: 3, prompt: 62000, out: 1400, cost: 0.0190, save: 0.0240},
+			},
+			row: models.AccountSessionRow{
+				ConversationID:      "demo-peer-billing",
+				Title:               "API Rate-Limiter & Cache Warmup Optimization",
+				Cwd:                 "/workspace/billing-service",
+				UpdatedAt:           now.Add(-26 * time.Hour).Format(time.RFC3339Nano),
+				ActiveModel:         "gemini-3-pro",
+				UserTurns:           5,
+				Generations:         14,
+				SubagentCount:       1,
+				TotalPromptTokens:   286000,
+				OverallCacheHitRate: 81.2,
+				WarmCacheHitPct:     floatPtr(87.5),
+				ActualCostUSD:       0.1480,
+				CacheSavingsUSD:     0.1920,
+				WasteUSD:            0.0080,
+				IsoFlashCostUSD:     0.0390,
+				IsoProCostUSD:       0.1480,
+				PricingConfidence:   "exact",
+				Grade:               "A",
+				Score:               94,
+			},
+		},
+		{
+			daysAgo:    2,
+			newIn:      19034,
+			cacheRead:  73366,
+			outTok:     2400,
+			parentCost: 0.0195,
+			subCost:    0,
+			listCost:   0.0359,
+			toolCalls:  9,
+			toolErrors: 0,
+			tierBreakdown: map[string]struct {
+				gens   int
+				prompt int64
+				out    int64
+				cost   float64
+				save   float64
+			}{
+				"flash": {gens: 6, prompt: 92400, out: 2400, cost: 0.0195, save: 0.0164},
+			},
+			row: models.AccountSessionRow{
+				ConversationID:      "demo-peer-triage",
+				Title:               "Quick CLI Flag Triage & Unit Test Verification",
+				Cwd:                 cwd,
+				UpdatedAt:           now.Add(-50 * time.Hour).Format(time.RFC3339Nano),
+				ActiveModel:         "gemini-3.8-flash",
+				UserTurns:           3,
+				Generations:         6,
+				SubagentCount:       0,
+				TotalPromptTokens:   92400,
+				OverallCacheHitRate: 79.4,
+				WarmCacheHitPct:     floatPtr(86.1),
+				ActualCostUSD:       0.0195,
+				CacheSavingsUSD:     0.0164,
+				WasteUSD:            0.0,
+				IsoFlashCostUSD:     0.0195,
+				IsoProCostUSD:       0.0790,
+				PricingConfidence:   "exact",
+				Grade:               "A",
+				Score:               96,
+			},
+		},
+		{
+			daysAgo:    4,
+			newIn:      62400,
+			cacheRead:  145600,
+			outTok:     5900,
+			parentCost: 0.1120,
+			subCost:    0.0240,
+			listCost:   0.2680,
+			toolCalls:  16,
+			toolErrors: 1,
+			tierBreakdown: map[string]struct {
+				gens   int
+				prompt int64
+				out    int64
+				cost   float64
+				save   float64
+			}{
+				"balanced-medium": {gens: 9, prompt: 158000, out: 4300, cost: 0.1120, save: 0.1040},
+				"flash":           {gens: 3, prompt: 50000, out: 1600, cost: 0.0240, save: 0.0280},
+			},
+			row: models.AccountSessionRow{
+				ConversationID:      "demo-peer-webhooks",
+				Title:               "Webhook Retry Idempotency & Backoff Audit",
+				Cwd:                 "/workspace/billing-service",
+				UpdatedAt:           now.Add(-98 * time.Hour).Format(time.RFC3339Nano),
+				ActiveModel:         "gemini-4-balanced-medium",
+				UserTurns:           4,
+				Generations:         12,
+				SubagentCount:       1,
+				TotalPromptTokens:   208000,
+				OverallCacheHitRate: 70.0,
+				WarmCacheHitPct:     floatPtr(76.8),
+				ActualCostUSD:       0.1360,
+				CacheSavingsUSD:     0.1320,
+				WasteUSD:            0.0145,
+				IsoFlashCostUSD:     0.0320,
+				IsoProCostUSD:       0.2140,
+				PricingConfidence:   "exact",
+				Grade:               "B",
+				Score:               84,
+			},
+		},
+		{
+			daysAgo:    6,
+			newIn:      31200,
+			cacheRead:  188800,
+			outTok:     4200,
+			parentCost: 0.0940,
+			subCost:    0,
+			listCost:   0.2510,
+			toolCalls:  13,
+			toolErrors: 0,
+			tierBreakdown: map[string]struct {
+				gens   int
+				prompt int64
+				out    int64
+				cost   float64
+				save   float64
+			}{
+				"pro": {gens: 9, prompt: 220000, out: 4200, cost: 0.0940, save: 0.1570},
+			},
+			row: models.AccountSessionRow{
+				ConversationID:      "demo-peer-schema",
+				Title:               "PostgreSQL Partitioning Plan & Index Review",
+				Cwd:                 cwd,
+				UpdatedAt:           now.Add(-146 * time.Hour).Format(time.RFC3339Nano),
+				ActiveModel:         "gemini-3-pro",
+				UserTurns:           3,
+				Generations:         9,
+				SubagentCount:       0,
+				TotalPromptTokens:   220000,
+				OverallCacheHitRate: 85.8,
+				WarmCacheHitPct:     floatPtr(90.4),
+				ActualCostUSD:       0.0940,
+				CacheSavingsUSD:     0.1570,
+				WasteUSD:            0.0020,
+				IsoFlashCostUSD:     0.0280,
+				IsoProCostUSD:       0.0940,
+				PricingConfidence:   "exact",
+				Grade:               "A",
+				Score:               95,
+			},
+		},
+	}
+
+	buildBucket := func(maxDays int) (models.AccountWindowBucket, []models.AccountSessionRow, []models.WorkspaceSlice, []models.ModelTierSlice, float64) {
+		var b models.AccountWindowBucket
+		var rows []models.AccountSessionRow
+		wsMap := make(map[string]*models.WorkspaceSlice)
+		wsCache := make(map[string]int64)
+		tierMap := make(map[string]*models.ModelTierSlice)
+		tierLabels := map[string]string{
+			"pro":             "Pro / Frontier Tier",
+			"balanced-medium": "Balanced / Medium Tier",
+			"flash":           "Flash Tier (Default / Auto)",
+			"flash-lite":      "Flash-Lite / Mini Tier",
+		}
+		var warmSum, warmWeight float64
+
+		for _, sp := range specs {
+			if maxDays >= 0 && sp.daysAgo > maxDays {
+				continue
+			}
+			rows = append(rows, sp.row)
+			b.SessionCount++
+			b.Generations += sp.row.Generations
+			b.SubagentCount += sp.row.SubagentCount
+			b.ToolCallCount += sp.toolCalls
+			b.ToolErrorCount += sp.toolErrors
+			b.TotalNewInputTokens += sp.newIn
+			b.TotalCacheReadTokens += sp.cacheRead
+			b.TotalPromptTokens += sp.row.TotalPromptTokens
+			b.TotalOutputTokens += sp.outTok
+			b.ActualCostUSD += sp.row.ActualCostUSD
+			b.ParentCostUSD += sp.parentCost
+			b.SubagentCostUSD += sp.subCost
+			b.ListBaselineCostUSD += sp.listCost
+			b.CacheSavingsUSD += sp.row.CacheSavingsUSD
+			if sp.row.WarmCacheHitPct != nil && sp.row.TotalPromptTokens > 0 {
+				warmSum += (*sp.row.WarmCacheHitPct) * float64(sp.row.TotalPromptTokens)
+				warmWeight += float64(sp.row.TotalPromptTokens)
+			}
+
+			ws := wsMap[sp.row.Cwd]
+			if ws == nil {
+				ws = &models.WorkspaceSlice{Workspace: sp.row.Cwd}
+				wsMap[sp.row.Cwd] = ws
+			}
+			ws.SessionCount++
+			ws.Generations += sp.row.Generations
+			ws.TotalPromptTokens += sp.row.TotalPromptTokens
+			ws.ActualCostUSD += sp.row.ActualCostUSD
+			ws.CacheSavingsUSD += sp.row.CacheSavingsUSD
+			wsCache[sp.row.Cwd] += sp.cacheRead
+
+			for tid, tb := range sp.tierBreakdown {
+				ts := tierMap[tid]
+				if ts == nil {
+					ts = &models.ModelTierSlice{TierID: tid, Label: tierLabels[tid]}
+					tierMap[tid] = ts
+				}
+				ts.Generations += tb.gens
+				ts.TotalPromptTokens += tb.prompt
+				ts.TotalOutputTokens += tb.out
+				ts.ActualCostUSD += tb.cost
+				ts.CacheSavingsUSD += tb.save
+			}
+		}
+
+		b.ActualCostUSD = pricing.RoundUSD(b.ActualCostUSD)
+		b.ParentCostUSD = pricing.RoundUSD(b.ParentCostUSD)
+		b.SubagentCostUSD = pricing.RoundUSD(b.SubagentCostUSD)
+		b.ListBaselineCostUSD = pricing.RoundUSD(b.ListBaselineCostUSD)
+		b.CacheSavingsUSD = pricing.RoundUSD(b.CacheSavingsUSD)
+		if b.ListBaselineCostUSD > 0 {
+			b.CacheSavingsPct = pricing.Round2((b.CacheSavingsUSD / b.ListBaselineCostUSD) * 100.0)
+		}
+		if b.TotalPromptTokens > 0 {
+			b.OverallCacheHitRate = pricing.Round2((float64(b.TotalCacheReadTokens) / float64(b.TotalPromptTokens)) * 100.0)
+		}
+		warmAvg := b.OverallCacheHitRate
+		if warmWeight > 0 {
+			warmAvg = pricing.Round2(warmSum / warmWeight)
+		}
+
+		var workspaces []models.WorkspaceSlice
+		for k, ws := range wsMap {
+			ws.ActualCostUSD = pricing.RoundUSD(ws.ActualCostUSD)
+			ws.CacheSavingsUSD = pricing.RoundUSD(ws.CacheSavingsUSD)
+			if ws.TotalPromptTokens > 0 {
+				ws.OverallCacheHitRate = pricing.Round2((float64(wsCache[k]) / float64(ws.TotalPromptTokens)) * 100.0)
+			}
+			workspaces = append(workspaces, *ws)
+		}
+		sort.Slice(workspaces, func(i, j int) bool { return workspaces[i].ActualCostUSD > workspaces[j].ActualCostUSD })
+
+		var tiers []models.ModelTierSlice
+		for _, ts := range tierMap {
+			ts.ActualCostUSD = pricing.RoundUSD(ts.ActualCostUSD)
+			ts.CacheSavingsUSD = pricing.RoundUSD(ts.CacheSavingsUSD)
+			if b.ActualCostUSD > 0 {
+				ts.SharePct = pricing.Round2((ts.ActualCostUSD / b.ActualCostUSD) * 100.0)
+			}
+			tiers = append(tiers, *ts)
+		}
+		sort.Slice(tiers, func(i, j int) bool { return tiers[i].ActualCostUSD > tiers[j].ActualCostUSD })
+
+		return b, rows, workspaces, tiers, warmAvg
+	}
+
+	todayBucket, _, _, _, _ := buildBucket(0)
+	d7, rows7, ws7, tiers7, warm7 := buildBucket(6)
+	d30, rows30, ws30, tiers30, warm30 := buildBucket(29)
+	allB, rowsAll, wsAll, tiersAll, warmAll := buildBucket(-1)
+
+	active, activeRows, activeWS, activeTiers, activeWarm := allB, rowsAll, wsAll, tiersAll, warmAll
 	if scopeWindow == "7d" {
-		active = d7
+		active, activeRows, activeWS, activeTiers, activeWarm = d7, rows7, ws7, tiers7, warm7
 	} else if scopeWindow == "30d" {
-		active = d30
+		active, activeRows, activeWS, activeTiers, activeWarm = d30, rows30, ws30, tiers30, warm30
 	}
 
-	now := time.Now()
-	trend := make([]models.DailySpendPoint, 0, 7)
-	weights := []float64{0.35, 0.60, 0.45, 0.80, 0.55, 0.25, 1.00}
+	byDay := make(map[string]*models.DailySpendPoint)
+	dayCache := make(map[string]int64)
 	for i := 6; i >= 0; i-- {
-		w := weights[6-i]
-		sessCnt := 1
-		if w > 0.5 {
-			sessCnt = 2
-		}
-		trend = append(trend, models.DailySpendPoint{
-			Date:                now.AddDate(0, 0, -i).Format("2006-01-02"),
-			SessionCount:        sessCnt,
-			Generations:         int(math.Max(2, math.Round(float64(dp.Summary.Generations)*w))),
-			TotalPromptTokens:   int64(math.Round(float64(dp.Summary.TotalPromptTokens) * w)),
-			TotalOutputTokens:   int64(math.Round(float64(dp.Summary.TotalOutputTokens) * w)),
-			ActualCostUSD:       pricing.RoundUSD(dp.Summary.ActualCostUSD * w),
-			CacheSavingsUSD:     pricing.RoundUSD(dp.Summary.CacheSavingsUSD * w),
-			OverallCacheHitRate: dp.Summary.OverallCacheHitRate,
-		})
+		dStr := now.AddDate(0, 0, -i).Format("2006-01-02")
+		byDay[dStr] = &models.DailySpendPoint{Date: dStr}
 	}
-
-	rows := []models.AccountSessionRow{
-		{
-			ConversationID:      cid,
-			Title:               dp.Title,
-			Cwd:                 cwd,
-			GitBranch:           dp.GitBranch,
-			HeadSHA:             dp.HeadSHA,
-			BranchSource:        "hook",
-			UpdatedAt:           dp.GeneratedAt,
-			ActiveModel:         dp.ActiveModel,
-			UserTurns:           dp.Summary.UserTurns,
-			Generations:         dp.Summary.Generations,
-			SubagentCount:       dp.Summary.SubagentCount,
-			TotalPromptTokens:   dp.Summary.TotalPromptTokens,
-			OverallCacheHitRate: dp.Summary.OverallCacheHitRate,
-			WarmCacheHitPct:     &warm,
-			ActualCostUSD:       dp.Summary.ActualCostUSD,
-			CacheSavingsUSD:     dp.Summary.CacheSavingsUSD,
-			WasteUSD:            dp.WasteLedger.TotalWasteUSD,
-			IsoFlashCostUSD:     dp.Summary.IsoFlashCostUSD,
-			IsoProCostUSD:       dp.Summary.IsoProCostUSD,
-			PricingConfidence:   "exact",
-			Grade:               dp.Governance.Grade,
-			Score:               dp.Governance.Score,
-		},
-		{
-			ConversationID:      "demo-peer-billing",
-			Title:               "API Rate-Limiter & Cache Warmup Optimization",
-			Cwd:                 "/workspace/billing-service",
-			UpdatedAt:           now.Add(-6 * time.Hour).UTC().Format(time.RFC3339Nano),
-			ActiveModel:         "gemini-3-pro",
-			UserTurns:           5,
-			Generations:         14,
-			SubagentCount:       1,
-			TotalPromptTokens:   286000,
-			OverallCacheHitRate: 81.2,
-			WarmCacheHitPct:     floatPtr(87.5),
-			ActualCostUSD:       0.1480,
-			CacheSavingsUSD:     0.1920,
-			WasteUSD:            0.0080,
-			IsoFlashCostUSD:     0.0390,
-			IsoProCostUSD:       0.1480,
-			PricingConfidence:   "exact",
-			Grade:               "A",
-			Score:               94,
-		},
-		{
-			ConversationID:      "demo-peer-triage",
-			Title:               "Quick CLI Flag Triage & Unit Test Verification",
-			Cwd:                 cwd,
-			UpdatedAt:           now.Add(-22 * time.Hour).UTC().Format(time.RFC3339Nano),
-			ActiveModel:         "gemini-3.8-flash",
-			UserTurns:           3,
-			Generations:         6,
-			SubagentCount:       0,
-			TotalPromptTokens:   92400,
-			OverallCacheHitRate: 79.4,
-			WarmCacheHitPct:     floatPtr(86.1),
-			ActualCostUSD:       0.0195,
-			CacheSavingsUSD:     0.0164,
-			WasteUSD:            0.0,
-			IsoFlashCostUSD:     0.0195,
-			IsoProCostUSD:       0.0790,
-			PricingConfidence:   "exact",
-			Grade:               "A",
-			Score:               96,
-		},
+	for _, sp := range specs {
+		dStr := now.AddDate(0, 0, -sp.daysAgo).Format("2006-01-02")
+		pt := byDay[dStr]
+		if pt == nil {
+			continue
+		}
+		pt.SessionCount++
+		pt.Generations += sp.row.Generations
+		pt.TotalPromptTokens += sp.row.TotalPromptTokens
+		pt.TotalOutputTokens += sp.outTok
+		pt.ActualCostUSD = pricing.RoundUSD(pt.ActualCostUSD + sp.row.ActualCostUSD)
+		pt.CacheSavingsUSD = pricing.RoundUSD(pt.CacheSavingsUSD + sp.row.CacheSavingsUSD)
+		dayCache[dStr] += sp.cacheRead
+	}
+	trend := make([]models.DailySpendPoint, 0, 7)
+	for i := 6; i >= 0; i-- {
+		dStr := now.AddDate(0, 0, -i).Format("2006-01-02")
+		pt := byDay[dStr]
+		if pt.TotalPromptTokens > 0 {
+			pt.OverallCacheHitRate = pricing.Round2((float64(dayCache[dStr]) / float64(pt.TotalPromptTokens)) * 100.0)
+		}
+		trend = append(trend, *pt)
 	}
 
 	return models.AccountFinops{
@@ -2380,28 +2643,21 @@ func buildDemoAccountFinops(dataDir, scopeWindow string) models.AccountFinops {
 		ServerTimeMs:         dp.ServerTimeMs,
 		ScopeWindow:          scopeWindow,
 		ActiveWindow:         active,
-		RootSessionCount:     12,
-		SubagentSessionCount: 18,
+		RootSessionCount:     allB.SessionCount,
+		SubagentSessionCount: allB.SubagentCount,
 		DailyBurnAvg7dUSD:    pricing.RoundUSD(d7.ActualCostUSD / 7.0),
-		WarmCacheHitPct:      &warm,
+		WarmCacheHitPct:      &activeWarm,
 		Windows: models.AccountWindows{
 			Today:      todayBucket,
 			Last7Days:  d7,
 			Last30Days: d30,
 			AllIndexed: allB,
 		},
-		DailyTrend: trend,
-		Workspaces: []models.WorkspaceSlice{
-			{Workspace: cwd, SessionCount: 8, Generations: 112, TotalPromptTokens: 2840000, ActualCostUSD: pricing.RoundUSD(active.ActualCostUSD * 0.68), CacheSavingsUSD: pricing.RoundUSD(active.CacheSavingsUSD * 0.68), OverallCacheHitRate: 76.4},
-			{Workspace: "/workspace/billing-service", SessionCount: 4, Generations: 54, TotalPromptTokens: 1210000, ActualCostUSD: pricing.RoundUSD(active.ActualCostUSD * 0.32), CacheSavingsUSD: pricing.RoundUSD(active.CacheSavingsUSD * 0.32), OverallCacheHitRate: 81.2},
-		},
-		ModelTiers: []models.ModelTierSlice{
-			{TierID: "pro", Label: "Pro / Frontier Tier", Generations: 78, TotalPromptTokens: 1920000, TotalOutputTokens: 48000, ActualCostUSD: pricing.RoundUSD(active.ActualCostUSD * 0.62), CacheSavingsUSD: pricing.RoundUSD(active.CacheSavingsUSD * 0.65), SharePct: 62.0},
-			{TierID: "balanced-medium", Label: "Balanced / Medium Tier", Generations: 46, TotalPromptTokens: 1140000, TotalOutputTokens: 29000, ActualCostUSD: pricing.RoundUSD(active.ActualCostUSD * 0.26), CacheSavingsUSD: pricing.RoundUSD(active.CacheSavingsUSD * 0.24), SharePct: 26.0},
-			{TierID: "flash", Label: "Flash Tier (Default / Auto)", Generations: 42, TotalPromptTokens: 990000, TotalOutputTokens: 24000, ActualCostUSD: pricing.RoundUSD(active.ActualCostUSD * 0.12), CacheSavingsUSD: pricing.RoundUSD(active.CacheSavingsUSD * 0.11), SharePct: 12.0},
-		},
-		TopSessions:   rows,
-		AllSessions:   rows,
+		DailyTrend:    trend,
+		Workspaces:    activeWS,
+		ModelTiers:    activeTiers,
+		TopSessions:   activeRows,
+		AllSessions:   activeRows,
 		SkillInsights: dp.SkillInsights,
 		ToolBreakdown: dp.ToolBreakdown,
 		CacheInsights: dp.CacheInsights,
