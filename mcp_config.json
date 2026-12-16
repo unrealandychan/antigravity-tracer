@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "tracer": {
+      "command": "${PLUGIN_ROOT}/bin/tracer",
+      "args": [
+        "mcp"
+      ],
+      "env": {
+        "TRACER_LEGACY_DATA_DIR": "${PLUGIN_DATA}"
+      }
+    }
+  }
+}

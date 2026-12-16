@@ -1,0 +1,12 @@
+{
+  "name": "antigravity-tracer",
+  "displayName": "Antigravity Tracer",
+  "version": "1.0.0",
+  "description": "100% local-only Go live telemetry HUD (/hud), 3-view session & history console, Turn-0 Context Tax Doctor, and deterministic token cost tracer for Antigravity — zero cloud egress.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Audit my Turn-0 prompt context tax across rules, plugins, skills, and MCP schemas",
+    "Show my current session token usage, warm cache hit %, and cost receipt",
+    "Attribute token spend, warm cache hit rate, and cost per commit for my current Git branch"
+  ]
+}

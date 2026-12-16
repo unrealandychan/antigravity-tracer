@@ -1,0 +1,28 @@
+{
+  "command": "../../bin/tracer",
+  "args": [
+    "serve"
+  ],
+  "restart_policy": "always",
+  "display_name": "Antigravity Tracer",
+  "description": "100% local-only Go live session HUD (/hud), 3-view telemetry console, and Turn-0 Context Tax Doctor (v1.0.0).",
+  "has_web_ui": true,
+  "agent_permissions": {
+    "allows_user_interactions": false
+  },
+  "ui_config": {
+    "display_name": "Antigravity Tracer",
+    "views": [
+      {
+        "path": "/hud",
+        "entrypoint": "SIDECAR_UI_ENTRYPOINT_SIDEBAR",
+        "title": "Tracer HUD"
+      },
+      {
+        "path": "/",
+        "entrypoint": "SIDECAR_UI_ENTRYPOINT_AUX_PANE",
+        "title": "Tracer Console"
+      }
+    ]
+  }
+}

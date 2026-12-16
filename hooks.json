@@ -1,0 +1,45 @@
+{
+  "antigravity-tracer-local": {
+    "enabled": true,
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "\"${PLUGIN_ROOT:-.}/bin/tracer\" hook SessionStart",
+        "timeout": 5
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "\"${PLUGIN_ROOT:-.}/bin/tracer\" hook PreInvocation",
+        "timeout": 5
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${PLUGIN_ROOT:-.}/bin/tracer\" hook PreToolUse",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostInvocation": [
+      {
+        "type": "command",
+        "command": "\"${PLUGIN_ROOT:-.}/bin/tracer\" hook PostInvocation",
+        "timeout": 5
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "\"${PLUGIN_ROOT:-.}/bin/tracer\" hook Stop",
+        "timeout": 8
+      }
+    ]
+  }
+}

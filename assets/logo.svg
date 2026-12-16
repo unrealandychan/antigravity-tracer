@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none" role="img" aria-label="Antigravity Tracer">
+  <rect width="128" height="128" rx="22" fill="#0F172A"/>
+  <rect x="4" y="4" width="120" height="120" rx="18" stroke="#334155" stroke-width="2"/>
+  <line x1="20" y1="92" x2="108" y2="92" stroke="#475569" stroke-opacity="0.55" stroke-width="2" stroke-dasharray="4 4"/>
+  <path d="M20 72H38L52 36L66 82L80 50L91 72H108" stroke="#E2E8F0" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M66 82L80 50L91 72H108" stroke="#10B981" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="52" cy="36" r="8" fill="#3B82F6" stroke="#0F172A" stroke-width="3"/>
+</svg>

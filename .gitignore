@@ -1,0 +1,33 @@
+# Local AI Harnesses & Personal Configs
+.gemini/
+.agents/
+_agents/
+GEMINI.md
+AGENTS.md
+CLAUDE.md
+CONTEXT.md
+.cursor/
+.cursorrules
+.claude/
+.aider*
+.codex/
+.opencode/
+.hermes/
+skill-runs.jsonl
+
+# Compiled Local Binaries & Runtime Artifacts
+/bin/
+/tracer
+/tracer-core
+dist/
+node_modules/
+.DS_Store
+*.log
+.env
+.env.*
+!.env.example
+.runtime_version
+.tracer-data/
+.impeccable/mocks/
+.impeccable/review/
+.impeccable/questions/

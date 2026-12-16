@@ -1,0 +1,705 @@
+// SPDX-License-Identifier: Apache-2.0
+
+package internal_test
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/unrealandychan/antigravity-tracer/internal/analyzer"
+	"github.com/unrealandychan/antigravity-tracer/internal/compare"
+	"github.com/unrealandychan/antigravity-tracer/internal/doctor"
+	"github.com/unrealandychan/antigravity-tracer/internal/exporter"
+	"github.com/unrealandychan/antigravity-tracer/internal/guard"
+	"github.com/unrealandychan/antigravity-tracer/internal/insights"
+	"github.com/unrealandychan/antigravity-tracer/internal/mcp"
+	"github.com/unrealandychan/antigravity-tracer/internal/meta"
+	"github.com/unrealandychan/antigravity-tracer/internal/models"
+	"github.com/unrealandychan/antigravity-tracer/internal/pricing"
+	"github.com/unrealandychan/antigravity-tracer/internal/server"
+	"github.com/unrealandychan/antigravity-tracer/ui"
+)
+
+func mustWriteFile(t *testing.T, p string, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", p, err)
+	}
+	if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+		t.Fatalf("write %s: %v", p, err)
+	}
+}
+
+func makeTranscriptStep(step map[string]any) string {
+	b, _ := json.Marshal(step)
+	return string(b) + "\n"
+}
+
+func TestPricingModernModelsAndConfidence(t *testing.T) {
+	cases := []struct {
+		model     string
+		wantTier  string
+		wantConf  string
+		wantIsEst bool
+	}{
+		{"gemini-2.5-flash-lite", "flash-lite", "exact", false},
+		{"gpt-4o-mini", "flash-lite", "exact", false},
+		{"gemini-3.8-flash-medium", "flash", "exact", false},
+		{"gemini-3.8-flash-high", "flash", "exact", false},
+		{"claude-3.5-haiku", "flash", "exact", false},
+		{"gemini-4-balanced-medium", "balanced-medium", "exact", false},
+		{"gemini-4-medium", "balanced-medium", "exact", false},
+		{"gemini-4-neon-medium", "pro", "exact", false},
+		{"gemini-4-neon-high", "pro", "exact", false},
+		{"gemini-4-neon-xhigh", "pro", "exact", false},
+		{"gemini-3-pro", "pro", "exact", false},
+		{"claude-sonnet-4", "pro", "exact", false},
+		{"claude-opus-4", "pro", "exact", false},
+		{"gpt-5", "pro", "exact", false},
+		{"gpt-4o", "pro", "exact", false},
+		{"o3", "pro", "exact", false},
+		{"auto", "flash", "estimated_auto", true},
+		{"inherit", "flash", "estimated_auto", true},
+		{"", "flash", "estimated_auto", true},
+		{"mystery-custom-llm", "flash", "estimated_auto", true},
+	}
+
+	cfg := pricing.LoadConfig("")
+	for _, tc := range cases {
+		gotTier := pricing.ClassifyModelTier(tc.model)
+		gotEst := pricing.IsEstimatedModelTier(tc.model)
+		gen := pricing.PriceGeneration(tc.model, 10_000, 90_000, 1_000, &cfg)
+		if gotTier != tc.wantTier {
+			t.Errorf("ClassifyModelTier(%q) = %q, want %q", tc.model, gotTier, tc.wantTier)
+		}
+		if gotEst != tc.wantIsEst {
+			t.Errorf("IsEstimatedModelTier(%q) = %v, want %v", tc.model, gotEst, tc.wantIsEst)
+		}
+		if gen.PricingConfidence != tc.wantConf {
+			t.Errorf("PriceGeneration(%q).PricingConfidence = %q, want %q", tc.model, gen.PricingConfidence, tc.wantConf)
+		}
+	}
+
+	// Verify >200K surcharge applies to pro, NOT flash.
+	proLong := pricing.PriceGeneration("gemini-3-pro", 50_000, 200_000, 2_000, &cfg)
+	if !proLong.IsLongContext || !proLong.HasLongContextSurcharge {
+		t.Fatalf("expected pro >200K turn to have long-context surcharge: %+v", proLong)
+	}
+	wantProLong := pricing.RoundUSD((50_000.0/1e6)*2.5 + (200_000.0/1e6)*0.625 + (2_000.0/1e6)*15.0)
+	if math.Abs(proLong.ActualCostUSD-wantProLong) > 1e-6 {
+		t.Fatalf("pro >200K cost = %.6f, want %.6f", proLong.ActualCostUSD, wantProLong)
+	}
+
+	flashLong := pricing.PriceGeneration("gemini-3.8-flash-medium", 50_000, 200_000, 2_000, &cfg)
+	if !flashLong.IsLongContext || flashLong.HasLongContextSurcharge {
+		t.Fatalf("expected flash >200K turn to have NO surcharge: %+v", flashLong)
+	}
+
+	// Verify SaveConfig + Reset.
+	tmpData := t.TempDir()
+	customRate := 9.99
+	saved, err := pricing.SaveConfig(tmpData, pricing.SavePayload{
+		Currency: "USD",
+		Tiers: map[string]map[string]*float64{
+			"pro": {"inputPer1M": &customRate},
+		},
+	})
+	if err != nil {
+		t.Fatalf("SaveConfig: %v", err)
+	}
+	if !saved.HasOverrides || saved.Tiers["pro"].InputPer1M != 9.99 {
+		t.Fatalf("expected custom pro override 9.99, got %+v", saved.Tiers["pro"])
+	}
+	resetCfg, err := pricing.SaveConfig(tmpData, pricing.SavePayload{Reset: true})
+	if err != nil {
+		t.Fatalf("Reset SaveConfig: %v", err)
+	}
+	if resetCfg.HasOverrides || resetCfg.Tiers["pro"].InputPer1M != 1.25 {
+		t.Fatalf("expected reset pro default 1.25, got %+v", resetCfg.Tiers["pro"])
+	}
+}
+
+func TestAnalyzerAccuracyCheckpointSwarmWarmCacheAndParity(t *testing.T) {
+	tmpBrain := t.TempDir()
+	tmpData := t.TempDir()
+	t.Setenv("TRACER_BRAIN_DIRS", tmpBrain)
+	t.Setenv("TRACER_DATA_DIR", tmpData)
+
+	parentID := "11111111-1111-1111-1111-111111111111"
+	subID := "22222222-2222-2222-2222-222222222222"
+	swarmID := "33333333-3333-3333-3333-333333333333"
+
+	subPath := filepath.Join(tmpBrain, subID, ".system_generated", "logs", "transcript_full.jsonl")
+	swarmPath := filepath.Join(tmpBrain, swarmID, ".system_generated", "logs", "transcript_full.jsonl")
+	parentPath := filepath.Join(tmpBrain, parentID, ".system_generated", "logs", "transcript_full.jsonl")
+
+	// Subagent via invoke_subagent: 1 flash turn.
+	subJSONL := makeTranscriptStep(map[string]any{
+		"step_index": 0, "type": "SYSTEM_MESSAGE", "created_at": "2026-12-15T10:00:05Z", "content": "Investigate module",
+	}) + makeTranscriptStep(map[string]any{
+		"step_index": 1, "type": "PLANNER_RESPONSE", "created_at": "2026-12-15T10:00:06Z",
+		"model": "gemini-3.8-flash-medium", "input_tokens": 10_000, "cache_read_tokens": 0, "output_tokens": 500,
+	})
+	mustWriteFile(t, subPath, subJSONL)
+
+	// Swarm worker via swarm{action:"add"} (snake_case conversation_id): 1 pro (neon) turn.
+	swarmJSONL := makeTranscriptStep(map[string]any{
+		"step_index": 0, "type": "SYSTEM_MESSAGE", "created_at": "2026-12-15T10:00:10Z", "content": "Swarm task",
+	}) + makeTranscriptStep(map[string]any{
+		"step_index": 1, "type": "PLANNER_RESPONSE", "created_at": "2026-12-15T10:00:12Z",
+		"model": "gemini-4-neon-high", "input_tokens": 12_000, "cache_read_tokens": 8_000, "output_tokens": 600,
+	})
+	mustWriteFile(t, swarmPath, swarmJSONL)
+
+	// Parent session:
+	// Turn 1 (cold warmup): pro, 20K in, 0 cache, 1K out; reads /repo/app.go
+	// Turn 2 (warm): pro, 5K in, 20K cache, 1K out (80% warm cache hit); edits /repo/app.go then reads /repo/app.go (NOT duplicate after edit!), spawns invoke_subagent & swarm worker
+	// CHECKPOINT with real tokens: pro, 210K in, 0 cache, 2K out (>200K long-context surcharge!)
+	// Turn 4 (post-compaction cold start): pro, 15K in, 0 cache, 500 out — MUST BE EXCLUDED from WarmCacheHitRate!
+	// Turn 5 (warm post-compaction): pro, 2K in, 18K cache, 500 out (90% warm cache hit)
+	parentJSONL := strings.Join([]string{
+		makeTranscriptStep(map[string]any{
+			"step_index": 0, "type": "USER_INPUT", "created_at": "2026-12-15T10:00:00Z", "content": "Refactor app.go safely",
+		}),
+		makeTranscriptStep(map[string]any{
+			"step_index": 1, "type": "PLANNER_RESPONSE", "created_at": "2026-12-15T10:00:02Z",
+			"model": "gemini-3-pro", "input_tokens": 20_000, "cache_read_tokens": 0, "output_tokens": 1_000,
+			"tool_calls": []map[string]any{
+				{"name": "read_file", "args": map[string]any{"Path": "/repo/app.go", "StartLine": "1", "EndLine": "50"}},
+			},
+		}),
+		makeTranscriptStep(map[string]any{
+			"step_index": 2, "type": "TOOL_RESULT", "status": "DONE", "created_at": "2026-12-15T10:00:03Z", "content": strings.Repeat("a", 4000),
+		}),
+		makeTranscriptStep(map[string]any{
+			"step_index": 3, "type": "PLANNER_RESPONSE", "created_at": "2026-12-15T10:00:04Z",
+			"model": "gemini-3-pro", "input_tokens": 5_000, "cache_read_tokens": 20_000, "output_tokens": 1_000,
+			"tool_calls": []map[string]any{
+				{"name": "edit_file", "args": map[string]any{"Path": "/repo/app.go"}},
+				{"name": "read_file", "args": map[string]any{"Path": "/repo/app.go", "StartLine": "1", "EndLine": "50"}},
+				{"name": "invoke_subagent", "args": map[string]any{"TypeName": "explorer", "Role": "Explore", "Model": "gemini-3.8-flash-medium"}},
+				{"name": "swarm", "args": map[string]any{"action": "add", "name": "worker-a", "model": "gemini-4-neon-high"}},
+			},
+		}),
+		makeTranscriptStep(map[string]any{
+			"step_index": 4, "type": "TOOL_RESULT", "status": "DONE", "created_at": "2026-12-15T10:00:04Z", "content": "edited",
+		}),
+		makeTranscriptStep(map[string]any{
+			"step_index": 5, "type": "TOOL_RESULT", "status": "DONE", "created_at": "2026-12-15T10:00:04Z", "content": strings.Repeat("b", 4000),
+		}),
+		makeTranscriptStep(map[string]any{
+			"step_index": 6, "type": "TOOL_RESULT", "status": "DONE", "created_at": "2026-12-15T10:00:07Z",
+			"content": fmt.Sprintf("Created the following subagent:\n{\n  \"conversationId\": \"%s\",\n  \"logAbsoluteUri\": \"file://%s\"\n}", subID, subPath),
+		}),
+		makeTranscriptStep(map[string]any{
+			"step_index": 7, "type": "TOOL_RESULT", "status": "DONE", "created_at": "2026-12-15T10:00:13Z",
+			"content": fmt.Sprintf("{\"name\":\"worker-a\",\"model\":\"gemini-4-neon-high\",\"conversation_id\":\"%s\"}", swarmID),
+		}),
+		makeTranscriptStep(map[string]any{
+			"step_index": 8, "type": "CHECKPOINT", "created_at": "2026-12-15T10:00:20Z",
+			"model": "gemini-3-pro", "input_tokens": 210_000, "cache_read_tokens": 0, "output_tokens": 2_000,
+		}),
+		makeTranscriptStep(map[string]any{
+			"step_index": 9, "type": "PLANNER_RESPONSE", "created_at": "2026-12-15T10:00:25Z",
+			"model": "gemini-3-pro", "input_tokens": 15_000, "cache_read_tokens": 0, "output_tokens": 500,
+		}),
+		makeTranscriptStep(map[string]any{
+			"step_index": 10, "type": "PLANNER_RESPONSE", "created_at": "2026-12-15T10:00:30Z",
+			"model": "gemini-3-pro", "input_tokens": 2_000, "cache_read_tokens": 18_000, "output_tokens": 500,
+		}),
+	}, "")
+	mustWriteFile(t, parentPath, parentJSONL)
+
+	pulse := analyzer.GetSessionPulse(analyzer.PulseOptions{
+		ConversationID:    parentID,
+		DataDir:           tmpData,
+		AllowDemoFallback: false,
+	})
+	finops := analyzer.GetAccountFinops(analyzer.AccountOptions{
+		DataDir:           tmpData,
+		Window:            "all",
+		AllowDemoFallback: false,
+	})
+
+	// 1. Subagent + Swarm discovery: both children rolled up, only 1 root session in portfolio!
+	if pulse.Summary.SubagentCount != 2 {
+		t.Fatalf("expected 2 subagents (invoke_subagent + swarm worker), got %d", pulse.Summary.SubagentCount)
+	}
+	if finops.RootSessionCount != 1 || finops.SubagentSessionCount != 2 {
+		t.Fatalf("expected 1 root + 2 subagent sessions, got %d roots + %d subs", finops.RootSessionCount, finops.SubagentSessionCount)
+	}
+
+	// 2. CHECKPOINT with tokens included in parent turns (5 total parent turns: 4 PLANNER_RESPONSE + 1 CHECKPOINT)
+	if len(pulse.Turns) != 5 {
+		t.Fatalf("expected 5 parent turns (including billed CHECKPOINT), got %d", len(pulse.Turns))
+	}
+	if pulse.Turns[2].Anomaly == nil || *pulse.Turns[2].Anomaly != "checkpoint_summary" {
+		t.Fatalf("expected turn #3 to have anomaly=checkpoint_summary, got %v", pulse.Turns[2].Anomaly)
+	}
+
+	// 3. Re-read after edit_file must NOT be counted as duplicate read!
+	if pulse.WasteLedger.DuplicateReadCount != 0 {
+		t.Fatalf("expected 0 duplicate reads after edit_file invalidated seen range, got %d", pulse.WasteLedger.DuplicateReadCount)
+	}
+
+	// 4. WarmCacheHitRate must exclude Turn 1 AND post-compaction Turn 4!
+	// Parent warm turns: Turn 2 (5K new, 20K cache) + Turn 5 (2K new, 18K cache) = 38K / 45K = 84.44%
+	if pulse.ParentSummary.WarmCacheHitRate == nil {
+		t.Fatalf("expected non-nil parent WarmCacheHitRate")
+	}
+	wantWarm := pricing.Round2((38_000.0 / 45_000.0) * 100.0)
+	if math.Abs(*pulse.ParentSummary.WarmCacheHitRate-wantWarm) > 0.05 {
+		t.Fatalf("parent WarmCacheHitRate = %.2f%%, want %.2f%% (post-compaction cold turn must be excluded)", *pulse.ParentSummary.WarmCacheHitRate, wantWarm)
+	}
+
+	// 5. Exact USD math & zero-drift parity between /api/pulse and /api/overall!
+	if math.Abs(pulse.Summary.ActualCostUSD-finops.ActiveWindow.ActualCostUSD) > 1e-6 {
+		t.Fatalf("cost mismatch between pulse (%.6f) and overall (%.6f)", pulse.Summary.ActualCostUSD, finops.ActiveWindow.ActualCostUSD)
+	}
+	if pulse.Summary.TotalPromptTokens != finops.ActiveWindow.TotalPromptTokens {
+		t.Fatalf("prompt tokens mismatch: pulse=%d overall=%d", pulse.Summary.TotalPromptTokens, finops.ActiveWindow.TotalPromptTokens)
+	}
+	if pulse.Summary.PricingConfidence != "exact" {
+		t.Fatalf("expected exact pricing confidence across pro/flash-medium/neon-high, got %q", pulse.Summary.PricingConfidence)
+	}
+}
+
+func TestLocalOnlyExporterAndStrictRedaction(t *testing.T) {
+	sensitive := strings.Join([]string{
+		"Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig",
+		"API_KEY=super_secret_value_12345",
+		"token " + "sk-" + "abcdef1234567890abcdef1234",
+		"email alice.dev@example.com",
+		"path /home/alice/projects/secret-app",
+		"-----" + "BEGIN " + "RSA PRIVATE KEY" + "-----\nMIIEowIBAAKCAQEA\n-----" + "END " + "RSA PRIVATE KEY" + "-----",
+	}, "\n")
+
+	redacted := exporter.RedactSensitiveText(sensitive)
+	for _, leaked := range []string{"eyJhbGci", "super_secret_value_12345", "sk-abcdef", "alice.dev@example.com", "/home/alice", "MIIEowIBAAKCAQEA"} {
+		if strings.Contains(redacted, leaked) {
+			t.Fatalf("redactor leaked %q in output:\n%s", leaked, redacted)
+		}
+	}
+
+	tmpData := t.TempDir()
+	opts := exporter.BatchOptions{Scope: "session", Demo: true, DataDir: tmpData}
+	md := exporter.ExportMarkdown(opts)
+	csvOut := exporter.ExportCSV(opts)
+	jsonOut := exporter.ExportJSON(opts)
+
+	if !strings.Contains(md, "Antigravity Tracer") || !strings.Contains(md, "local-only-sanitized") {
+		t.Fatalf("unexpected markdown export:\n%s", md)
+	}
+	if !strings.Contains(csvOut, "conversation_id,generation,user_turn") {
+		t.Fatalf("unexpected CSV header:\n%s", csvOut)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal([]byte(jsonOut), &parsed); err != nil {
+		t.Fatalf("invalid JSON export: %v", err)
+	}
+	if parsed["privacyMode"] != "local-only-sanitized" || parsed["tool"] != "antigravity-tracer" {
+		t.Fatalf("unexpected JSON export metadata: %+v", parsed)
+	}
+}
+
+func TestHTTPServerRoutesSecurityPricingResetAndEmptyState(t *testing.T) {
+	tmpBrain := t.TempDir()
+	tmpData := t.TempDir()
+	t.Setenv("TRACER_BRAIN_DIRS", tmpBrain)
+	t.Setenv("TRACER_DATA_DIR", tmpData)
+
+	// Reject non-loopback bind host.
+	if _, err := server.Start(server.Options{Host: "0.0.0.0", Port: 0}); err == nil {
+		t.Fatalf("expected server.Start to refuse non-loopback host 0.0.0.0")
+	}
+
+	var port int
+	handler := server.NewHandler(tmpData, false, "", func() int { return port })
+	ts := httptest.NewServer(handler)
+	defer ts.Close()
+	_, _ = fmt.Sscanf(ts.URL, "http://127.0.0.1:%d", &port)
+
+	// SPA routes return 200 HTML.
+	for _, route := range []string{"/", "/history", "/diagnostics", "/hud"} {
+		resp, err := http.Get(ts.URL + route)
+		if err != nil {
+			t.Fatalf("GET %s: %v", route, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s status = %d, want 200", route, resp.StatusCode)
+		}
+	}
+
+	// Deleted enterprise routes must 404.
+	for _, gone := range []string{"/admin", "/api/admin/overview", "/api/enterprise/config", "/api/enterprise/sync"} {
+		resp, err := http.Get(ts.URL + gone)
+		if err != nil {
+			t.Fatalf("GET %s: %v", gone, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusNotFound {
+			t.Fatalf("expected removed route %s to 404, got %d", gone, resp.StatusCode)
+		}
+	}
+
+	// Empty brain dir returns truthful mode: "empty", NOT fake demo.
+	resp, err := http.Get(ts.URL + "/api/pulse")
+	if err != nil {
+		t.Fatalf("GET /api/pulse: %v", err)
+	}
+	var emptyPulse models.SessionPulse
+	_ = json.NewDecoder(resp.Body).Decode(&emptyPulse)
+	resp.Body.Close()
+	if emptyPulse.Mode != "empty" {
+		t.Fatalf("expected mode=empty on empty brain dir, got %q", emptyPulse.Mode)
+	}
+
+	// Cross-site request blocked.
+	req, _ := http.NewRequest(http.MethodGet, ts.URL+"/api/pulse", nil)
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	csResp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("cross-site request: %v", err)
+	}
+	csResp.Body.Close()
+	if csResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-site request, got %d", csResp.StatusCode)
+	}
+
+	// POST /api/pricing and POST /api/pricing/reset work on localhost.
+	saveReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/pricing", strings.NewReader(`{"tiers":{"pro":{"inputPer1M":2.5}}}`))
+	saveReq.Header.Set("Content-Type", "application/json")
+	saveResp, err := http.DefaultClient.Do(saveReq)
+	if err != nil {
+		t.Fatalf("POST /api/pricing: %v", err)
+	}
+	var savedCfg pricing.Config
+	_ = json.NewDecoder(saveResp.Body).Decode(&savedCfg)
+	saveResp.Body.Close()
+	if saveResp.StatusCode != http.StatusOK || !savedCfg.HasOverrides || savedCfg.Tiers["pro"].InputPer1M != 2.5 {
+		t.Fatalf("unexpected POST /api/pricing response: status=%d cfg=%+v", saveResp.StatusCode, savedCfg)
+	}
+
+	resetReq, _ := http.NewRequest(http.MethodPost, ts.URL+"/api/pricing/reset", strings.NewReader(`{}`))
+	resetReq.Header.Set("Content-Type", "application/json")
+	resetResp, err := http.DefaultClient.Do(resetReq)
+	if err != nil {
+		t.Fatalf("POST /api/pricing/reset: %v", err)
+	}
+	var resetCfg pricing.Config
+	_ = json.NewDecoder(resetResp.Body).Decode(&resetCfg)
+	resetResp.Body.Close()
+	if resetResp.StatusCode != http.StatusOK || resetCfg.HasOverrides || resetCfg.Tiers["pro"].InputPer1M != 1.25 {
+		t.Fatalf("unexpected POST /api/pricing/reset response: status=%d cfg=%+v", resetResp.StatusCode, resetCfg)
+	}
+
+	// Sanitized local export endpoints.
+	for _, format := range []string{"markdown", "csv", "json"} {
+		expResp, err := http.Get(ts.URL + "/api/export?demo=1&scope=session&format=" + format)
+		if err != nil {
+			t.Fatalf("GET /api/export format=%s: %v", format, err)
+		}
+		body, _ := io.ReadAll(expResp.Body)
+		expResp.Body.Close()
+		if expResp.StatusCode != http.StatusOK || len(body) == 0 {
+			t.Fatalf("GET /api/export format=%s status=%d len=%d", format, expResp.StatusCode, len(body))
+		}
+	}
+
+	// Demo /api/audit returns synthetic demo data without reading host ~/.gemini.
+	auditResp, err := http.Get(ts.URL + "/api/audit?demo=1")
+	if err != nil {
+		t.Fatalf("GET /api/audit?demo=1: %v", err)
+	}
+	var demoAudit models.ContextTaxAudit
+	_ = json.NewDecoder(auditResp.Body).Decode(&demoAudit)
+	auditResp.Body.Close()
+	if auditResp.StatusCode != http.StatusOK || demoAudit.Workspace != "/workspace/order-router" || demoAudit.EstimatedTurn0Tokens <= 0 {
+		t.Fatalf("unexpected demo audit response: status=%d audit=%+v", auditResp.StatusCode, demoAudit)
+	}
+
+	// Self-contained widget HTML must have zero external http/https CDN URLs.
+	wResp, err := http.Get(ts.URL + "/api/widget?demo=1")
+	if err != nil {
+		t.Fatalf("GET /api/widget?demo=1: %v", err)
+	}
+	wBody, _ := io.ReadAll(wResp.Body)
+	wResp.Body.Close()
+	if wResp.StatusCode != http.StatusOK || strings.Contains(string(wBody), "http://") || strings.Contains(string(wBody), "https://") {
+		t.Fatalf("widget HTML must be 100%% offline with zero external URLs (status=%d)", wResp.StatusCode)
+	}
+}
+
+func TestSSELivePushAutoFollowAndConcurrencyRace(t *testing.T) {
+	tmpBrain := t.TempDir()
+	tmpData := t.TempDir()
+	t.Setenv("TRACER_BRAIN_DIRS", tmpBrain)
+	t.Setenv("TRACER_DATA_DIR", tmpData)
+
+	conv1 := "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+	conv1Path := filepath.Join(tmpBrain, conv1, ".system_generated", "logs", "transcript_full.jsonl")
+	mustWriteFile(t, conv1Path,
+		makeTranscriptStep(map[string]any{"step_index": 0, "type": "USER_INPUT", "created_at": "2026-12-16T10:00:00Z", "content": "Initial task"})+
+			makeTranscriptStep(map[string]any{"step_index": 1, "type": "PLANNER_RESPONSE", "created_at": "2026-12-16T10:00:01Z", "model": "gemini-3-pro", "input_tokens": 10_000, "cache_read_tokens": 0, "output_tokens": 500}),
+	)
+
+	var port int
+	handler := server.NewHandler(tmpData, false, "", func() int { return port })
+	ts := httptest.NewServer(handler)
+	defer ts.Close()
+	_, _ = fmt.Sscanf(ts.URL, "http://127.0.0.1:%d", &port)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+	defer cancel()
+
+	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, ts.URL+"/api/stream?autoFollow=1", nil)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("SSE connect: %v", err)
+	}
+	defer resp.Body.Close()
+
+	type sseMsg struct {
+		event string
+		data  string
+	}
+	msgCh := make(chan sseMsg, 32)
+	go func() {
+		sc := bufio.NewScanner(resp.Body)
+		sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
+		var curEvent string
+		for sc.Scan() {
+			line := sc.Text()
+			if strings.HasPrefix(line, "event: ") {
+				curEvent = strings.TrimSpace(strings.TrimPrefix(line, "event: "))
+			} else if strings.HasPrefix(line, "data: ") {
+				msgCh <- sseMsg{event: curEvent, data: strings.TrimPrefix(line, "data: ")}
+				curEvent = ""
+			}
+		}
+	}()
+
+	// Wait for initial pulse (1 generation).
+	gotInitial := false
+	for !gotInitial {
+		select {
+		case m := <-msgCh:
+			if m.event == "pulse" {
+				var p models.SessionPulse
+				if err := json.Unmarshal([]byte(m.data), &p); err != nil {
+					t.Fatalf("decode initial SSE pulse: %v", err)
+				}
+				if p.Summary.Generations == 1 && p.ServerTimeMs > 0 && p.Freshness != nil {
+					gotInitial = true
+				}
+			}
+		case <-ctx.Done():
+			t.Fatalf("timed out waiting for initial SSE pulse")
+		}
+	}
+
+	// Append Turn 2 to transcript on disk and verify SSE pushes 2 generations within 3s.
+	f, err := os.OpenFile(conv1Path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatalf("open append: %v", err)
+	}
+	_, _ = f.WriteString(makeTranscriptStep(map[string]any{
+		"step_index": 2, "type": "PLANNER_RESPONSE", "created_at": "2026-12-16T10:00:05Z",
+		"model": "gemini-3-pro", "input_tokens": 2_000, "cache_read_tokens": 10_000, "output_tokens": 400,
+	}))
+	_ = f.Close()
+
+	gotTurn2 := false
+	deadline := time.After(3500 * time.Millisecond)
+	for !gotTurn2 {
+		select {
+		case m := <-msgCh:
+			if m.event == "pulse" {
+				var p models.SessionPulse
+				if json.Unmarshal([]byte(m.data), &p) == nil && p.Summary.Generations == 2 {
+					gotTurn2 = true
+				}
+			}
+		case <-deadline:
+			t.Fatalf("timed out waiting for SSE live push after appending turn 2")
+		}
+	}
+
+	// Concurrent reads across /api/pulse and /api/overall to verify zero data races under -race.
+	var wg sync.WaitGroup
+	for i := 0; i < 6; i++ {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			r, err := http.Get(ts.URL + "/api/pulse?autoFollow=1")
+			if err == nil {
+				_, _ = io.Copy(io.Discard, r.Body)
+				r.Body.Close()
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			r, err := http.Get(ts.URL + "/api/overall?window=all")
+			if err == nil {
+				_, _ = io.Copy(io.Discard, r.Body)
+				r.Body.Close()
+			}
+		}()
+	}
+	wg.Wait()
+}
+
+func TestMCPStdioServerResourcesAndTools(t *testing.T) {
+	tmpBrain := t.TempDir()
+	tmpData := t.TempDir()
+	t.Setenv("TRACER_BRAIN_DIRS", tmpBrain)
+	t.Setenv("TRACER_DATA_DIR", tmpData)
+
+	reqs := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"resources/list","params":{}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"tracer://session/hud"}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_session_pulse","arguments":{"demo":true}}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"export_finops_report","arguments":{"format":"json","scope":"session"}}}`,
+	}, "\n") + "\n"
+
+	var out bytes.Buffer
+	if err := mcp.RunStdioServer(strings.NewReader(reqs), &out); err != nil {
+		t.Fatalf("RunStdioServer: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 5 {
+		t.Fatalf("expected 5 JSON-RPC responses, got %d:\n%s", len(lines), out.String())
+	}
+	if !strings.Contains(lines[0], `"antigravity-tracer"`) {
+		t.Fatalf("expected antigravity-tracer in initialize response: %s", lines[0])
+	}
+	if !strings.Contains(lines[1], `"tracer://session/hud"`) {
+		t.Fatalf("expected tracer:// resource URI in resources/list: %s", lines[1])
+	}
+}
+
+func TestGuardBudgetAndDoctorAuditAndWaterfall(t *testing.T) {
+	tmpData := t.TempDir()
+	maxUSD := 2.50
+	cliffWarn := true
+	saved, err := guard.SaveBudgetConfig(tmpData, guard.SaveBudgetPayload{
+		MaxSessionUSD:    &maxUSD,
+		CliffWarnEnabled: &cliffWarn,
+	})
+	if err != nil {
+		t.Fatalf("SaveBudgetConfig: %v", err)
+	}
+	if !saved.Enabled || saved.MaxSessionUSD != 2.50 || !saved.CliffWarnEnabled {
+		t.Fatalf("unexpected saved budget config: %+v", saved)
+	}
+
+	// Context Tax Doctor on temp workspace with AGENTS.md
+	tmpWs := t.TempDir()
+	mustWriteFile(t, filepath.Join(tmpWs, "AGENTS.md"), strings.Repeat("Rule line for local agent.\n", 40))
+	audit := doctor.AuditContextTax(doctor.AuditOptions{
+		Cwd:             tmpWs,
+		HomeDir:         tmpWs,
+		GeminiConfigDir: filepath.Join(tmpWs, ".gemini", "config"),
+		AppDataDir:      filepath.Join(tmpWs, ".gemini", "antigravity"),
+		DataDir:         tmpData,
+	})
+	if audit.EstimatedTurn0Tokens <= 0 || len(audit.Rules) == 0 {
+		t.Fatalf("expected non-zero Turn-0 audit tokens for AGENTS.md, got %+v", audit)
+	}
+
+	// Waterfall conservation & fair compare on demo telemetry.
+	demo := analyzer.GetDemoTelemetry(tmpData, nil)
+	if demo.Governance.TotalOptimizationPotentialUSD > demo.Summary.ActualCostUSD+1e-6 {
+		t.Fatalf("waterfall optimization potential (%.6f) exceeded actual cost (%.6f)",
+			demo.Governance.TotalOptimizationPotentialUSD, demo.Summary.ActualCostUSD)
+	}
+	cmp := compare.CompareSessions(compare.Options{Demo: true, DataDir: tmpData})
+	if cmp.SessionA.Generations == 0 || cmp.Target.Generations == 0 {
+		t.Fatalf("expected non-empty demo comparison: %+v", cmp)
+	}
+}
+
+func TestEventCompactionAndWebUIGlossaryInvariants(t *testing.T) {
+	lines := make([]string, 0, 50)
+	for i := 0; i < 50; i++ {
+		lines = append(lines, fmt.Sprintf(`{"ts":"2026-12-16T10:00:%02dZ","conversationId":"c-%d","cwd":"/repo/app"}`, i%60, i%5))
+	}
+	compacted := meta.CompactEventLines(lines, 512)
+	if len(compacted) == 0 || len(compacted) > 512 {
+		t.Fatalf("CompactEventLines returned %d bytes, want (0, 512]", len(compacted))
+	}
+
+	// Verify embedded UI invariants (aligned with @ui-designer contract in #6).
+	html := string(ui.IndexHTML)
+	css := string(ui.StylesCSS)
+	js := string(ui.AppJS)
+
+	for _, needle := range []string{`id="metric-tooltip"`, `id="tips-toggle-btn"`, `data-tip=`} {
+		if !strings.Contains(html, needle) {
+			t.Errorf("ui/index.html missing required element %q", needle)
+		}
+	}
+	for _, needle := range []string{`.metric-tooltip`, `body:not(.tips-disabled)`, `:root[data-theme="light"]`, `--surface-card:`, `--ink-primary:`} {
+		if !strings.Contains(css, needle) {
+			t.Errorf("ui/styles.css missing required rule %q", needle)
+		}
+	}
+	for _, needle := range []string{`const METRIC_GLOSSARY = {`, `theme-change`, `data-theme`, `window.fetch.call(window`} {
+		if !strings.Contains(js, needle) {
+			t.Errorf("ui/app.js missing required token %q", needle)
+		}
+	}
+
+	// Check every data-tip key referenced in HTML/JS exists in METRIC_GLOSSARY.
+	startIdx := strings.Index(js, "const METRIC_GLOSSARY = {")
+	endIdx := strings.Index(js, "const tipEl = document.getElementById('metric-tooltip');")
+	if startIdx < 0 || endIdx <= startIdx {
+		t.Fatalf("could not locate METRIC_GLOSSARY block in ui/app.js")
+	}
+	glossaryBlock := js[startIdx:endIdx]
+	keyRe := regexp.MustCompile(`(?m)^\s*([a-zA-Z0-9_]+)\s*:\s*\{`)
+	defined := make(map[string]bool)
+	for _, m := range keyRe.FindAllStringSubmatch(glossaryBlock, -1) {
+		defined[m[1]] = true
+	}
+	if len(defined) < 25 {
+		t.Errorf("expected at least 25 METRIC_GLOSSARY entries, got %d", len(defined))
+	}
+	tipAttrRe := regexp.MustCompile(`data-tip="([a-zA-Z0-9_]+)"`)
+	for _, src := range []string{html, js} {
+		for _, m := range tipAttrRe.FindAllStringSubmatch(src, -1) {
+			if !defined[m[1]] {
+				t.Errorf("data-tip=%q is not defined in METRIC_GLOSSARY", m[1])
+			}
+		}
+	}
+}
+
+func TestInsightsRubricAllowsCleanLocalNarrative(t *testing.T) {
+	demo := analyzer.GetDemoTelemetry(t.TempDir(), nil)
+	narrative := fmt.Sprintf(
+		"Session spend is $%.4f with %.1f%% warm cache hit rate. Route read-only exploration subagents to Flash via `.agents/agents/explorer.md` while keeping Pro for code-writing and architecture. Verify WarmCacheHitPct >= 80%% via `tracer status`.",
+		demo.Summary.ActualCostUSD,
+		*demo.Summary.WarmCacheHitRate,
+	)
+	verdict := insights.ValidateRecommendationNarrative(narrative, demo.Governance)
+	if !verdict.Passed {
+		t.Fatalf("expected clean local narrative to pass rubric: %+v", verdict)
+	}
+}
