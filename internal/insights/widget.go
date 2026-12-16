@@ -86,7 +86,7 @@ func computeSubagentReadOnlyFlashUSD(pulse *models.SessionPulse, subNodes []mode
 			}
 		}
 		tID := pricing.ClassifyModelTier(d.Model)
-		if dConf == "estimated_auto" || tID == "flash" || tID == "flash-lite" {
+		if dConf == "estimated_auto" || pricing.IsFlashTier(tID) {
 			continue
 		}
 		ownFlashPot := d.OwnFlashPotentialUSD
@@ -119,7 +119,7 @@ func BuildWidgetModel(pulse *models.SessionPulse, pCfg *pricing.Config) models.W
 	if pCfg != nil && len(pCfg.Tiers) > 0 {
 		tiers = pCfg.Tiers
 	}
-	flashTier := tiers["flash"]
+	flashTier := pricing.FlashCounterfactualTier(tiers)
 
 	subNodes := flattenSubagentNodes(&safePulse)
 	pricingConf := resolveSummaryPricingConfidence(GovernanceInput{
@@ -212,7 +212,7 @@ func BuildWidgetModel(pulse *models.SessionPulse, pCfg *pricing.Config) models.W
 					if tierID == "" {
 						tierID = pricing.ClassifyModelTier(t.ModelName)
 					}
-					if tConf != "exact" || !t.IsReadOnlyExploration || tierID == "flash" || tierID == "flash-lite" {
+					if tConf != "exact" || !t.IsReadOnlyExploration || pricing.IsFlashTier(tierID) {
 						continue
 					}
 					tier, ok := tiers[tierID]
@@ -344,7 +344,7 @@ func BuildWidgetModel(pulse *models.SessionPulse, pCfg *pricing.Config) models.W
 			simTurnCost := pricing.PriceAtTier(tier, simIn, simCache, outTok)
 			simParentCost += simTurnCost
 
-			if pricingConf != "estimated_auto" && tConf == "exact" && t.IsReadOnlyExploration && tierID != "flash" && tierID != "flash-lite" {
+			if pricingConf != "estimated_auto" && tConf == "exact" && t.IsReadOnlyExploration && !pricing.IsFlashTier(tierID) {
 				simFlashCost := pricing.PriceAtTier(flashTier, simIn, simCache, outTok)
 				rawTurnFlash += math.Max(0, simTurnCost-simFlashCost)
 			}

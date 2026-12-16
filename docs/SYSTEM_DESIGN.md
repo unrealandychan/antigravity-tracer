@@ -76,8 +76,8 @@ flowchart LR
 | `cmd/tracer/main.go` | Single binary entrypoint dispatching CLI subcommands (`status`, `watch`, `overall`, `open`, `serve`, `audit`, `pr`, `budget`, `widget`, `export`, `compare`, `restart`, `mcp`, `hook`, `version`). |
 | `internal/meta/` | Plugin root & data directory resolution (`TRACER_DATA_DIR`), semver parsing, atomic `0600` file writes, and runtime daemon metadata. |
 | `internal/models/` | Canonical JSON contracts (`SessionPulse`, `Summary`, `Turn`, `SubagentNode`, `ModelUsageRow`, `ContextAttribution`, `WasteLedger`, `AccountFinops`, `FreshnessInfo`, `HudModel`). |
-| `internal/pricing/` | Model-family tier classifier (`classifyModelWithConfidence`), 4-tier Gemini 2.5 default rate card (official 10% cache-read discount + `>200K` surcharge rates), `pricing.json` load/save/reset, and unrounded `Raw*` generation pricing. |
-| `internal/analyzer/rollup_index.go` | Incremental byte-offset transcript scanner (`rollup-index.json` v7), deep-cloned concurrency-safe `rollupMemCache`, `AccountFinops` (`7d` / `30d` / `all`) rollups, and reconciled synthetic demo history. |
+| `internal/pricing/` | Model-family tier classifier (`classifyModelWithConfidence`), 9-tier Gemini 4.0–era default rate card (Gemini 4 Carbon/Argon/Neon/Hydrogen, Gemini 3.x Flash/Pro, Claude 5.5, and legacy Gemini 2.5 tiers), `pricing.json` load/save/reset, and unrounded `Raw*` generation pricing. |
+| `internal/analyzer/rollup_index.go` | Incremental byte-offset transcript scanner (`rollup-index.json` v8), deep-cloned concurrency-safe `rollupMemCache`, `AccountFinops` (`7d` / `30d` / `all`) rollups, and reconciled synthetic demo history. |
 | `internal/analyzer/analyzer.go` | Full single-session parser, `CHECKPOINT` billing, tool error & duplicate-read detection, byte-proportioned `ContextAttribution`, recursive `buildSubagentRollupRecursive`, `ModelBreakdown`, and demo session/subagent fixtures. |
 | `internal/analyzer/branch_finops.go` | Git branch attribution (`/pulse-pr` / `tracer pr`), associating sessions and commits with local spend and cache hit rates. |
 | `internal/insights/` | Tool categorization, skill bloat detection, 4-stage residual optimization waterfall, 5-gate narrative rubric, `HudModel` builder, and self-contained offline HTML `<agent-embed>` receipt generator (`widget.go`). |
@@ -142,24 +142,32 @@ Multi-agent sessions often spend 70–90% of total tokens in spawned child conve
 ## 6. Pricing & Rate-Card Engine
 
 ### 6.1 Model Classification Priority (`internal/pricing/pricing.go`)
-Reasoning-effort suffixes (`-minimal`, `-low`, `-medium`, `-high`, `-xhigh`) do **not** alter per-token API pricing. `classifyModelWithConfidence` classifies strictly by model family in order:
+Reasoning-effort suffixes (`-minimal`, `-low`, `-medium`, `-high`, `-xhigh`, `-max`) do **not** alter per-token API pricing (internal thinking tokens are billed natively at the model's output token rate). `classifyModelWithConfidence` classifies strictly by model family in order:
 
 1. **Flash-Lite (`flash-lite`)**: `flash-lite`, `flash_lite`, or token-bounded `(^|[-_./])(lite|mini|nano)($|[-_./])` (ensuring `"gemini"` never falsely matches `"mini"`).
-2. **Flash (`flash`)**: `flash`, `haiku` (evaluated **before** `-medium` so `gemini-3.8-flash-medium` stays `flash`).
-3. **Balanced (`balanced-medium`)**: `balanced`.
-4. **Pro / Frontier (`pro`)**: `pro`, `ultra`, `neon`, `frontier`, `opus`, `sonnet`, `gpt-5`, `gpt-4o`, `o1`, `o3`, `o4`.
-5. **Standalone Medium (`balanced-medium`)**: `medium` (when no family above matched).
+2. **Gemini 4 Frontier & Balanced** (evaluated **before** `-medium`/`-high` effort suffixes):
+   - `carbon`, `argon` → `gemini-4-carbon`
+   - `neon`, `orchestrator` → `gemini-4-neon`
+   - `hydrogen` → `gemini-4-hydrogen`
+3. **Claude 5.5 / 4 / 3.5**: `opus` → `gemini-4-carbon`, `sonnet` → `claude-sonnet`, `haiku` → `flash`.
+4. **Gemini 3.x (`gemini-3*`)**: `flash` → `gemini-3-flash`, `pro` → `gemini-3-pro`.
+5. **Legacy / Generic Tiers**: `flash` → `flash`, `balanced` → `gemini-4-hydrogen`, `pro` → `pro`, `ultra` → `gemini-4-carbon`, `frontier`/`gpt-5`/`gpt-4o`/`o1|o3|o4` → `gemini-4-neon`, standalone `medium` → `gemini-4-hydrogen`.
 6. **Fallback (`flash`, `pricingConfidence: "estimated_auto"`)**: `""`, `"auto"`, `"inherit"`, `"none"`, or unrecognized slugs—never silently stamped `"exact"`.
 
-### 6.2 Default Reference Rate Card (USD per 1M Tokens)
-Default tiers follow the official Gemini 2.5 API baseline (with the official **90% cache-read discount / 10% rate** and `200,000`-token long-context cliff):
+### 6.2 Default Reference Rate Card (USD per 1M Tokens — Gemini 4.0 Era)
+Default tiers follow official 2026 Gemini 4 / Gemini 3.x / Claude 5.5 / legacy Gemini 2.5 API list rates. Gemini 4 (`carbon`, `argon`, `neon`, `hydrogen`), Gemini 3.x Flash, and Claude 5.5 are **flat across 1M context** (no `>200K` surcharge); only `gemini-3-pro` and legacy `pro` (`gemini-2.5-pro`) apply a `>200K` surcharge:
 
-| Tier ID | Input | Cache Read (10%) | Output | `>200K` Input | `>200K` Cache | `>200K` Output |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `flash-lite` | `$0.10` | `$0.01` | `$0.40` | `$0.10` | `$0.01` | `$0.40` |
-| `flash` | `$0.30` | `$0.03` | `$2.50` | `$0.30` | `$0.03` | `$2.50` |
-| `balanced-medium` | `$0.60` | `$0.06` | `$3.50` | `$1.20` | `$0.12` | `$7.00` |
-| `pro` | `$1.25` | `$0.125` | `$10.00` | `$2.50` | `$0.25` | `$15.00` |
+| Tier ID | Models | Input | Cache Read | Output | `>200K` Input | `>200K` Cache | `>200K` Output |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `gemini-4-carbon` | Gemini 4 Carbon / Argon / Claude Opus 5.5 | `$4.00` | `$0.20` (95% off) | `$20.00` | `$4.00` | `$0.20` | `$20.00` |
+| `gemini-4-neon` | Gemini 4 Neon / Orchestrator | `$3.00` | `$0.15` (95% off) | `$15.00` | `$3.00` | `$0.15` | `$15.00` |
+| `gemini-4-hydrogen` | Gemini 4 Hydrogen (Balanced) | `$1.50` | `$0.075` (95% off) | `$7.50` | `$1.50` | `$0.075` | `$7.50` |
+| `gemini-3-pro` | Gemini 3.1 Pro | `$2.00` | `$0.20` (90% off) | `$12.00` | `$4.00` | `$0.40` | `$18.00` |
+| `gemini-3-flash` | Gemini 3.6–3.8 Flash (Dec 2026 promo) | `$0.75` | `$0.075` (90% off) | `$3.75` | `$0.75` | `$0.075` | `$3.75` |
+| `claude-sonnet` | Claude Sonnet 5.5 | `$2.00` | `$0.10` (95% off) | `$10.00` | `$2.00` | `$0.10` | `$10.00` |
+| `pro` | Gemini 2.5 Pro (Legacy) | `$1.25` | `$0.125` (90% off) | `$10.00` | `$2.50` | `$0.25` | `$15.00` |
+| `flash` | Gemini 2.5 Flash (Legacy / Auto) | `$0.30` | `$0.03` (90% off) | `$2.50` | `$0.30` | `$0.03` | `$2.50` |
+| `flash-lite` | Flash-Lite / Mini | `$0.10` | `$0.01` (90% off) | `$0.40` | `$0.10` | `$0.01` | `$0.40` |
 
 Users can override any rate locally via `POST /api/pricing` (saved atomically to `pricing.json`) or revert via `POST /api/pricing/reset`. Surcharge turn counts are computed dynamically against the active rate card (`countSurchargeTurns`), and raw `float64` turn costs are summed before single summary rounding (`pricing.RoundUSD`) to guarantee zero rounding drift between `/api/pulse` and `/api/overall`.
 

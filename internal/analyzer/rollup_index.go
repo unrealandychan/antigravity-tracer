@@ -24,7 +24,7 @@ import (
 	"github.com/unrealandychan/antigravity-tracer/internal/pricing"
 )
 
-const rollupIndexVersion = 7
+const rollupIndexVersion = 8
 
 var (
 	gitCheckoutBranchRe = regexp.MustCompile(`(?m)\bgit\s+(?:checkout\s+-[bB]|switch\s+-[cC])\s+['"]?([A-Za-z0-9._/@-]+)['"]?`)
@@ -102,7 +102,7 @@ type RollupSkillStat struct {
 	EntryBytes     int64       `json:"eb,omitempty"`
 	EntryReads     int         `json:"er,omitempty"`
 	ReferenceReads int         `json:"rr,omitempty"`
-	CarryTokens    [4][2]int64 `json:"ct,omitempty"`
+	CarryTokens    pricing.TokenMatrix `json:"ct,omitempty"`
 }
 
 type RollupToolStat struct {
@@ -114,7 +114,7 @@ type RollupToolStat struct {
 	TruncatedCalls   int         `json:"tr,omitempty"`
 	TotalOutputBytes int64       `json:"ob,omitempty"`
 	ActiveCarryTok   int64       `json:"act,omitempty"`
-	CarryTokens      [4][2]int64 `json:"ct,omitempty"`
+	CarryTokens      pricing.TokenMatrix `json:"ct,omitempty"`
 }
 
 type SessionSummaryRecord struct {
@@ -138,9 +138,9 @@ type SessionSummaryRecord struct {
 	HasNonReadOnlyTool   bool                                 `json:"nrt,omitempty"`
 	ReadOnlyToolCalls    int                                  `json:"rtc,omitempty"`
 	SpawnedChildIDs      []string                             `json:"ch,omitempty"`
-	Buckets              [4][2]pricing.TokenBucket            `json:"bk"`
-	ReadOnlyBuckets      [4][2]pricing.TokenBucket            `json:"rob,omitempty"`
-	DayBuckets           map[string][4][2]pricing.TokenBucket `json:"db,omitempty"`
+	Buckets              pricing.TierMatrix            `json:"bk"`
+	ReadOnlyBuckets      pricing.TierMatrix            `json:"rob,omitempty"`
+	DayBuckets           map[string]pricing.TierMatrix `json:"db,omitempty"`
 	WarmNewInputTokens   int64                                `json:"wn,omitempty"`
 	WarmCacheReadTokens  int64                                `json:"wc,omitempty"`
 	PeakContextTokens    int64                                `json:"pk,omitempty"`
@@ -158,11 +158,11 @@ type SessionSummaryRecord struct {
 	Compactions          int                                  `json:"cp,omitempty"`
 	ColdMissCount        int                                  `json:"cmc,omitempty"`
 	ColdMissByCause      map[string]int                       `json:"cmb,omitempty"`
-	ColdMissExcessNew    [4][2]int64                          `json:"cme,omitempty"`
+	ColdMissExcessNew    pricing.TokenMatrix                          `json:"cme,omitempty"`
 	DuplicateReads       int                                  `json:"drc,omitempty"`
 	DuplicateReadTokens  int64                                `json:"drt,omitempty"`
-	DupReadCarryTokens   [4][2]int64                          `json:"drcy,omitempty"`
-	TruncCarryTokens     [4][2]int64                          `json:"trcy,omitempty"`
+	DupReadCarryTokens   pricing.TokenMatrix                          `json:"drcy,omitempty"`
+	TruncCarryTokens     pricing.TokenMatrix                          `json:"trcy,omitempty"`
 	Skills               []RollupSkillStat                    `json:"sk,omitempty"`
 	Slash                []models.SlashWorkflowUsage          `json:"sl,omitempty"`
 	Tools                []RollupToolStat                     `json:"tl,omitempty"`
@@ -191,7 +191,7 @@ func cloneSessionSummaryRecord(src SessionSummaryRecord) SessionSummaryRecord {
 		cp.SpawnedChildIDs = append([]string(nil), src.SpawnedChildIDs...)
 	}
 	if src.DayBuckets != nil {
-		cp.DayBuckets = make(map[string][4][2]pricing.TokenBucket, len(src.DayBuckets))
+		cp.DayBuckets = make(map[string]pricing.TierMatrix, len(src.DayBuckets))
 		for k, v := range src.DayBuckets {
 			cp.DayBuckets[k] = v
 		}
@@ -304,7 +304,7 @@ func newBlankSummaryRecord(convID, transcriptPath, convDir string) SessionSummar
 		ConvDir:         convDir,
 		Title:           "Session Transcript",
 		SpawnedChildIDs: []string{},
-		DayBuckets:      make(map[string][4][2]pricing.TokenBucket),
+		DayBuckets:      make(map[string]pricing.TierMatrix),
 		ColdMissByCause: map[string]int{},
 		Tail: TailCursorState{
 			ActiveSkillTokens: make(map[string]int64),
@@ -366,7 +366,7 @@ func applyLineToRecord(rec *SessionSummaryRecord, line []byte, loc *time.Locatio
 	}
 
 	if rec.DayBuckets == nil {
-		rec.DayBuckets = make(map[string][4][2]pricing.TokenBucket)
+		rec.DayBuckets = make(map[string]pricing.TierMatrix)
 	}
 	if rec.ColdMissByCause == nil {
 		rec.ColdMissByCause = make(map[string]int)
@@ -1300,7 +1300,7 @@ func SyncRollupIndex(opts DiscoverOptions) SyncedPortfolioIndex {
 	}
 }
 
-func priceTokenCarryMatrix(tok [4][2]int64, cfg *pricing.Config) float64 {
+func priceTokenCarryMatrix(tok pricing.TokenMatrix, cfg *pricing.Config) float64 {
 	var tiers map[string]pricing.Tier
 	if cfg != nil && len(cfg.Tiers) > 0 {
 		tiers = cfg.Tiers
@@ -1308,7 +1308,7 @@ func priceTokenCarryMatrix(tok [4][2]int64, cfg *pricing.Config) float64 {
 		tiers = pricing.DefaultTiers()
 	}
 	var sum float64
-	for tIdx := 0; tIdx < 4; tIdx++ {
+	for tIdx := 0; tIdx < pricing.NumTiers; tIdx++ {
 		tier, ok := tiers[pricing.TierIDFromIndex(tIdx)]
 		if !ok {
 			tier = tiers["flash"]
@@ -1323,7 +1323,7 @@ func priceTokenCarryMatrix(tok [4][2]int64, cfg *pricing.Config) float64 {
 	return pricing.RoundUSD(sum)
 }
 
-func priceColdMissExcessMatrix(excessNew [4][2]int64, cfg *pricing.Config) float64 {
+func priceColdMissExcessMatrix(excessNew pricing.TokenMatrix, cfg *pricing.Config) float64 {
 	var tiers map[string]pricing.Tier
 	if cfg != nil && len(cfg.Tiers) > 0 {
 		tiers = cfg.Tiers
@@ -1331,7 +1331,7 @@ func priceColdMissExcessMatrix(excessNew [4][2]int64, cfg *pricing.Config) float
 		tiers = pricing.DefaultTiers()
 	}
 	var sum float64
-	for tIdx := 0; tIdx < 4; tIdx++ {
+	for tIdx := 0; tIdx < pricing.NumTiers; tIdx++ {
 		tier, ok := tiers[pricing.TierIDFromIndex(tIdx)]
 		if !ok {
 			tier = tiers["flash"]
@@ -1348,7 +1348,7 @@ func priceColdMissExcessMatrix(excessNew [4][2]int64, cfg *pricing.Config) float
 	return pricing.RoundUSD(sum)
 }
 
-func priceSurchargeDelta(buckets [4][2]pricing.TokenBucket, cfg *pricing.Config) float64 {
+func priceSurchargeDelta(buckets pricing.TierMatrix, cfg *pricing.Config) float64 {
 	var tiers map[string]pricing.Tier
 	if cfg != nil && len(cfg.Tiers) > 0 {
 		tiers = cfg.Tiers
@@ -1356,7 +1356,7 @@ func priceSurchargeDelta(buckets [4][2]pricing.TokenBucket, cfg *pricing.Config)
 		tiers = pricing.DefaultTiers()
 	}
 	var sum float64
-	for tIdx := 0; tIdx < 4; tIdx++ {
+	for tIdx := 0; tIdx < pricing.NumTiers; tIdx++ {
 		b := buckets[tIdx][1]
 		if b.Generations == 0 {
 			continue
@@ -1373,10 +1373,13 @@ func priceSurchargeDelta(buckets [4][2]pricing.TokenBucket, cfg *pricing.Config)
 	return pricing.RoundUSD(sum)
 }
 
-func priceFlashDeltaMatrix(buckets [4][2]pricing.TokenBucket, cfg *pricing.Config) float64 {
+func priceFlashDeltaMatrix(buckets pricing.TierMatrix, cfg *pricing.Config) float64 {
 	var sum float64
-	for _, tIdx := range []int{pricing.TierIdxBalancedMedium, pricing.TierIdxPro} {
-		var sub [4][2]pricing.TokenBucket
+	for tIdx := 0; tIdx < pricing.NumTiers; tIdx++ {
+		if pricing.IsFlashTier(pricing.TierIDFromIndex(tIdx)) {
+			continue
+		}
+		var sub pricing.TierMatrix
 		sub[tIdx] = buckets[tIdx]
 		if sub[tIdx][0].Generations == 0 && sub[tIdx][1].Generations == 0 {
 			continue
@@ -1389,8 +1392,8 @@ func priceFlashDeltaMatrix(buckets [4][2]pricing.TokenBucket, cfg *pricing.Confi
 	return pricing.RoundUSD(sum)
 }
 
-func addBucketsInto(dst *[4][2]pricing.TokenBucket, src [4][2]pricing.TokenBucket) {
-	for t := 0; t < 4; t++ {
+func addBucketsInto(dst *pricing.TierMatrix, src pricing.TierMatrix) {
+	for t := 0; t < pricing.NumTiers; t++ {
 		for c := 0; c < 2; c++ {
 			dst[t][c].Generations += src[t][c].Generations
 			dst[t][c].UncachedInput += src[t][c].UncachedInput
@@ -1400,8 +1403,8 @@ func addBucketsInto(dst *[4][2]pricing.TokenBucket, src [4][2]pricing.TokenBucke
 	}
 }
 
-func addInt64MatrixInto(dst *[4][2]int64, src [4][2]int64) {
-	for t := 0; t < 4; t++ {
+func addInt64MatrixInto(dst *pricing.TokenMatrix, src pricing.TokenMatrix) {
+	for t := 0; t < pricing.NumTiers; t++ {
 		for c := 0; c < 2; c++ {
 			dst[t][c] += src[t][c]
 		}
@@ -1419,8 +1422,8 @@ func NormalizeOverallWindow(w string) string {
 	}
 }
 
-func buildWindowBucketFromMatrices(parentMat, subMat [4][2]pricing.TokenBucket, rootSessions, subSessions, toolCalls, toolErrs int, flashRightSize float64, pCfg *pricing.Config) models.AccountWindowBucket {
-	var combMat [4][2]pricing.TokenBucket
+func buildWindowBucketFromMatrices(parentMat, subMat pricing.TierMatrix, rootSessions, subSessions, toolCalls, toolErrs int, flashRightSize float64, pCfg *pricing.Config) models.AccountWindowBucket {
+	var combMat pricing.TierMatrix
 	addBucketsInto(&combMat, parentMat)
 	addBucketsInto(&combMat, subMat)
 
@@ -1518,14 +1521,14 @@ func BuildOverallFinops(opts AccountOptions) models.AccountFinops {
 	}
 
 	var (
-		todayParentMat, todaySubMat  [4][2]pricing.TokenBucket
-		d7ParentMat, d7SubMat        [4][2]pricing.TokenBucket
-		d30ParentMat, d30SubMat      [4][2]pricing.TokenBucket
-		allParentMat, allSubMat      [4][2]pricing.TokenBucket
-		scopeParentMat, scopeSubMat  [4][2]pricing.TokenBucket
-		scopeROBuckets, scopeSubRO   [4][2]pricing.TokenBucket
-		scopeColdExcess, scopeDupMat [4][2]int64
-		scopeTruncMat                [4][2]int64
+		todayParentMat, todaySubMat  pricing.TierMatrix
+		d7ParentMat, d7SubMat        pricing.TierMatrix
+		d30ParentMat, d30SubMat      pricing.TierMatrix
+		allParentMat, allSubMat      pricing.TierMatrix
+		scopeParentMat, scopeSubMat  pricing.TierMatrix
+		scopeROBuckets, scopeSubRO   pricing.TierMatrix
+		scopeColdExcess, scopeDupMat pricing.TokenMatrix
+		scopeTruncMat                pricing.TokenMatrix
 	)
 
 	todayRoots := make(map[string]bool)
@@ -1540,7 +1543,7 @@ func BuildOverallFinops(opts AccountOptions) models.AccountFinops {
 	scopeSubs := make(map[string]bool)
 
 	type dayAgg struct {
-		mat   [4][2]pricing.TokenBucket
+		mat   pricing.TierMatrix
 		roots map[string]bool
 	}
 	dailyMap := make(map[string]*dayAgg)
@@ -1752,7 +1755,7 @@ func BuildOverallFinops(opts AccountOptions) models.AccountFinops {
 		}
 	}
 
-	var allComb, d7Comb, d30Comb, todayComb, scopeComb [4][2]pricing.TokenBucket
+	var allComb, d7Comb, d30Comb, todayComb, scopeComb pricing.TierMatrix
 	addBucketsInto(&allComb, allParentMat)
 	addBucketsInto(&allComb, allSubMat)
 	addBucketsInto(&d7Comb, d7ParentMat)
@@ -1806,10 +1809,9 @@ func BuildOverallFinops(opts AccountOptions) models.AccountFinops {
 		})
 	}
 
-	tierOrder := []int{pricing.TierIdxPro, pricing.TierIdxBalancedMedium, pricing.TierIdxFlash, pricing.TierIdxFlashLite}
-	modelTiers := make([]models.ModelTierSlice, 0, 4)
-	for _, tIdx := range tierOrder {
-		var single [4][2]pricing.TokenBucket
+	modelTiers := make([]models.ModelTierSlice, 0, pricing.NumTiers)
+	for tIdx := 0; tIdx < pricing.NumTiers; tIdx++ {
+		var single pricing.TierMatrix
 		single[tIdx] = scopeComb[tIdx]
 		if single[tIdx][0].Generations == 0 && single[tIdx][1].Generations == 0 {
 			continue
@@ -1838,7 +1840,7 @@ func BuildOverallFinops(opts AccountOptions) models.AccountFinops {
 
 	type wsAcc struct {
 		sessions int
-		mat      [4][2]pricing.TokenBucket
+		mat      pricing.TierMatrix
 	}
 	wsMap := make(map[string]*wsAcc)
 	sessionRows := make([]models.AccountSessionRow, 0, len(scopeRoots))
@@ -1848,8 +1850,8 @@ func BuildOverallFinops(opts AccountOptions) models.AccountFinops {
 		if !ok {
 			continue
 		}
-		var treeMat [4][2]pricing.TokenBucket
-		var treeColdEx, treeDupMat [4][2]int64
+		var treeMat pricing.TierMatrix
+		var treeColdEx, treeDupMat pricing.TokenMatrix
 		var treeWarmNew, treeWarmCache int64
 		var treeSubs, treeDupCnt, treeSurCnt, treeEstCnt, treeTools, treeErrs int
 
@@ -2210,9 +2212,9 @@ func BuildOverallFinops(opts AccountOptions) models.AccountFinops {
 	}
 }
 
-func countSurchargeTurns(mat [4][2]pricing.TokenBucket, cfg *pricing.Config) int {
+func countSurchargeTurns(mat pricing.TierMatrix, cfg *pricing.Config) int {
 	total := 0
-	for tierIdx := 0; tierIdx < 4; tierIdx++ {
+	for tierIdx := 0; tierIdx < pricing.NumTiers; tierIdx++ {
 		gens := int(mat[tierIdx][1].Generations)
 		if gens == 0 {
 			continue

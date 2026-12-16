@@ -24,6 +24,7 @@ const (
 var (
 	openaiReasoningRe = regexp.MustCompile(`(^|[-_./])o[134]($|[-_./])`)
 	liteTokenRe       = regexp.MustCompile(`(^|[-_./])(lite|mini|nano)($|[-_./])`)
+	gemini3Re         = regexp.MustCompile(`gemini[-_ ]?3([._-][0-9]+)?`)
 )
 
 type Tier struct {
@@ -76,10 +77,20 @@ type PricedGeneration struct {
 }
 
 const (
-	TierIdxFlashLite      = 0
-	TierIdxFlash          = 1
-	TierIdxBalancedMedium = 2
-	TierIdxPro            = 3
+	TierIdxGemini4Carbon   = 0
+	TierIdxGemini4Neon     = 1
+	TierIdxGemini4Hydrogen = 2
+	TierIdxGemini3Pro      = 3
+	TierIdxGemini3Flash    = 4
+	TierIdxClaudeSonnet    = 5
+	TierIdxPro             = 6
+	TierIdxFlash           = 7
+	TierIdxFlashLite       = 8
+
+	// Backward-compatible alias for balanced/medium callers.
+	TierIdxBalancedMedium = TierIdxGemini4Hydrogen
+
+	NumTiers = 9
 )
 
 type TokenBucket struct {
@@ -88,6 +99,9 @@ type TokenBucket struct {
 	CacheRead     int64 `json:"c,omitempty"`
 	Output        int64 `json:"o,omitempty"`
 }
+
+type TierMatrix [NumTiers][2]TokenBucket
+type TokenMatrix [NumTiers][2]int64
 
 type PricedPortfolio struct {
 	ActualCostUSD        float64
@@ -103,21 +117,96 @@ type PricedPortfolio struct {
 	Generations          int
 }
 
+// OrderedTierIDs returns all rate-card tier IDs in Gemini 4.0-first display order.
+func OrderedTierIDs() []string {
+	return []string{
+		"gemini-4-carbon",
+		"gemini-4-neon",
+		"gemini-4-hydrogen",
+		"gemini-3-pro",
+		"gemini-3-flash",
+		"claude-sonnet",
+		"pro",
+		"flash",
+		"flash-lite",
+	}
+}
+
 func DefaultTiers() map[string]Tier {
 	return map[string]Tier{
-		"flash-lite": {
-			ID:                 "flash-lite",
-			Label:              "Flash-Lite / Mini Tier",
-			InputPer1M:         0.1,
-			CacheReadPer1M:     0.01,
-			OutputPer1M:        0.4,
-			LongInputPer1M:     0.1,
-			LongCacheReadPer1M: 0.01,
-			LongOutputPer1M:    0.4,
+		"gemini-4-carbon": {
+			ID:                 "gemini-4-carbon",
+			Label:              "Gemini 4 Carbon / Argon / Opus 5.5",
+			InputPer1M:         4.0,
+			CacheReadPer1M:     0.2,
+			OutputPer1M:        20.0,
+			LongInputPer1M:     4.0,
+			LongCacheReadPer1M: 0.2,
+			LongOutputPer1M:    20.0,
+		},
+		"gemini-4-neon": {
+			ID:                 "gemini-4-neon",
+			Label:              "Gemini 4 Neon (Frontier)",
+			InputPer1M:         3.0,
+			CacheReadPer1M:     0.15,
+			OutputPer1M:        15.0,
+			LongInputPer1M:     3.0,
+			LongCacheReadPer1M: 0.15,
+			LongOutputPer1M:    15.0,
+		},
+		"gemini-4-hydrogen": {
+			ID:                 "gemini-4-hydrogen",
+			Label:              "Gemini 4 Hydrogen (Balanced)",
+			InputPer1M:         1.5,
+			CacheReadPer1M:     0.075,
+			OutputPer1M:        7.5,
+			LongInputPer1M:     1.5,
+			LongCacheReadPer1M: 0.075,
+			LongOutputPer1M:    7.5,
+		},
+		"gemini-3-pro": {
+			ID:                 "gemini-3-pro",
+			Label:              "Gemini 3.1 Pro",
+			InputPer1M:         2.0,
+			CacheReadPer1M:     0.2,
+			OutputPer1M:        12.0,
+			LongInputPer1M:     4.0,
+			LongCacheReadPer1M: 0.4,
+			LongOutputPer1M:    18.0,
+		},
+		"gemini-3-flash": {
+			ID:                 "gemini-3-flash",
+			Label:              "Gemini 3.x Flash (3.6–3.8)",
+			InputPer1M:         0.75,
+			CacheReadPer1M:     0.075,
+			OutputPer1M:        3.75,
+			LongInputPer1M:     0.75,
+			LongCacheReadPer1M: 0.075,
+			LongOutputPer1M:    3.75,
+		},
+		"claude-sonnet": {
+			ID:                 "claude-sonnet",
+			Label:              "Claude Sonnet 5.5",
+			InputPer1M:         2.0,
+			CacheReadPer1M:     0.1,
+			OutputPer1M:        10.0,
+			LongInputPer1M:     2.0,
+			LongCacheReadPer1M: 0.1,
+			LongOutputPer1M:    10.0,
+		},
+		"pro": {
+			ID:                 "pro",
+			Label:              "Gemini 2.5 Pro (Legacy)",
+			InputPer1M:         1.25,
+			CacheReadPer1M:     0.125,
+			OutputPer1M:        10.0,
+			LongInputPer1M:     2.5,
+			LongCacheReadPer1M: 0.25,
+			LongOutputPer1M:    15.0,
 		},
 		"flash": {
 			ID:                 "flash",
-			Label:              "Flash Tier (Default / Auto)",
+			Label:              "Gemini 2.5 Flash (Legacy / Auto)",
 			InputPer1M:         0.3,
 			CacheReadPer1M:     0.03,
 			OutputPer1M:        2.5,
@@ -125,25 +214,15 @@ func DefaultTiers() map[string]Tier {
 			LongCacheReadPer1M: 0.03,
 			LongOutputPer1M:    2.5,
 		},
-		"balanced-medium": {
-			ID:                 "balanced-medium",
-			Label:              "Balanced / Medium Tier",
-			InputPer1M:         0.6,
-			CacheReadPer1M:     0.06,
-			OutputPer1M:        3.5,
-			LongInputPer1M:     1.2,
-			LongCacheReadPer1M: 0.12,
-			LongOutputPer1M:    7.0,
-		},
-		"pro": {
-			ID:                 "pro",
-			Label:              "Pro / Frontier Tier",
-			InputPer1M:         1.25,
-			CacheReadPer1M:     0.125,
-			OutputPer1M:        10.0,
-			LongInputPer1M:     2.5,
-			LongCacheReadPer1M: 0.25,
-			LongOutputPer1M:    15.0,
+		"flash-lite": {
+			ID:                 "flash-lite",
+			Label:              "Flash-Lite / Mini",
+			InputPer1M:         0.1,
+			CacheReadPer1M:     0.01,
+			OutputPer1M:        0.4,
+			LongInputPer1M:     0.1,
+			LongCacheReadPer1M: 0.01,
+			LongOutputPer1M:    0.4,
 		},
 	}
 }
@@ -162,9 +241,49 @@ func Round2(v float64) float64 {
 	return math.Round(v*100) / 100
 }
 
-// classifyModelWithConfidence deterministically maps model names (including Gemini 4/3/2.5,
-// effort-suffixed models like gemini-3.8-flash-medium / gemini-4-neon-high, Claude, and GPT)
-// to one of the 4 rate tiers and reports whether the classification is exact or estimated_auto.
+// IsFlashTier reports whether a tier is a lightweight/Flash tier that should not be
+// flagged for "downgrade to Flash" right-sizing recommendations.
+func IsFlashTier(tierID string) bool {
+	switch strings.ToLower(strings.TrimSpace(tierID)) {
+	case "flash-lite", "flash", "gemini-3-flash":
+		return true
+	default:
+		return false
+	}
+}
+
+// IsFrontierTier reports whether a tier is above the Flash class (Hydrogen, Pro, Sonnet, Neon, Carbon).
+func IsFrontierTier(tierID string) bool {
+	return !IsFlashTier(tierID)
+}
+
+// FlashCounterfactualTier returns the Gemini 4.0-era Flash reference tier (Gemini 3.x Flash)
+// used for right-size counterfactual comparisons.
+func FlashCounterfactualTier(tiers map[string]Tier) Tier {
+	if t, ok := tiers["gemini-3-flash"]; ok {
+		return t
+	}
+	if t, ok := tiers["flash"]; ok {
+		return t
+	}
+	return DefaultTiers()["gemini-3-flash"]
+}
+
+// FrontierCounterfactualTier returns the Gemini 4.0-era Frontier reference tier (Gemini 4 Neon)
+// used for Iso-Model frontier comparisons.
+func FrontierCounterfactualTier(tiers map[string]Tier) Tier {
+	if t, ok := tiers["gemini-4-neon"]; ok {
+		return t
+	}
+	if t, ok := tiers["pro"]; ok {
+		return t
+	}
+	return DefaultTiers()["gemini-4-neon"]
+}
+
+// classifyModelWithConfidence deterministically maps model names (Gemini 4 Carbon/Argon/Neon/Hydrogen,
+// Gemini 3.x Flash/Pro, Gemini 2.5, Claude 5.5, GPT, and effort-suffixed variants)
+// to one of the 9 rate-card tiers and reports whether the classification is exact or estimated_auto.
 func classifyModelWithConfidence(modelName string) (string, bool) {
 	raw := strings.ToLower(strings.TrimSpace(modelName))
 	if raw == "" || raw == "auto" || raw == "inherit" || raw == "none" {
@@ -174,27 +293,59 @@ func classifyModelWithConfidence(modelName string) (string, bool) {
 	if strings.Contains(raw, "flash-lite") || strings.Contains(raw, "flash_lite") || liteTokenRe.MatchString(raw) {
 		return "flash-lite", false
 	}
-	// 2. Flash / Haiku (must precede effort-suffix check like "-medium")
-	if strings.Contains(raw, "flash") || strings.Contains(raw, "haiku") {
+	// 2. Gemini 4 explicit codenames (must precede effort-suffix checks like "-medium")
+	if strings.Contains(raw, "carbon") || strings.Contains(raw, "argon") {
+		return "gemini-4-carbon", false
+	}
+	if strings.Contains(raw, "neon") || strings.Contains(raw, "orchestrator") {
+		return "gemini-4-neon", false
+	}
+	if strings.Contains(raw, "hydrogen") {
+		return "gemini-4-hydrogen", false
+	}
+	// 3. Claude 5.5 / 4 / 3.5 families
+	if strings.Contains(raw, "opus") {
+		return "gemini-4-carbon", false
+	}
+	if strings.Contains(raw, "sonnet") {
+		return "claude-sonnet", false
+	}
+	if strings.Contains(raw, "haiku") {
 		return "flash", false
 	}
-	// 3. Explicit Balanced tier
-	if strings.Contains(raw, "balanced") {
-		return "balanced-medium", false
+	// 4. Gemini 3.x Flash & Pro (must precede generic flash/pro checks)
+	if gemini3Re.MatchString(raw) {
+		if strings.Contains(raw, "flash") {
+			return "gemini-3-flash", false
+		}
+		if strings.Contains(raw, "pro") {
+			return "gemini-3-pro", false
+		}
 	}
-	// 4. Pro / Ultra / Neon / Frontier / Claude Opus & Sonnet / GPT frontier & reasoning
-	if strings.Contains(raw, "pro") || strings.Contains(raw, "ultra") ||
-		strings.Contains(raw, "neon") || strings.Contains(raw, "frontier") ||
-		strings.Contains(raw, "opus") || strings.Contains(raw, "sonnet") ||
-		strings.Contains(raw, "gpt-5") || strings.Contains(raw, "gpt-4o") ||
-		openaiReasoningRe.MatchString(raw) {
+	// 5. Legacy / generic Flash
+	if strings.Contains(raw, "flash") {
+		return "flash", false
+	}
+	// 6. Explicit Balanced tier
+	if strings.Contains(raw, "balanced") {
+		return "gemini-4-hydrogen", false
+	}
+	// 7. Legacy / generic Pro
+	if strings.Contains(raw, "pro") {
 		return "pro", false
 	}
-	// 5. Generic Medium tier (when not already matched as flash or pro/neon)
-	if strings.Contains(raw, "medium") {
-		return "balanced-medium", false
+	// 8. Ultra / Frontier / GPT reasoning
+	if strings.Contains(raw, "ultra") {
+		return "gemini-4-carbon", false
 	}
-	// 6. Unknown / unrecognized model string: fall back to Flash floor transparently
+	if strings.Contains(raw, "frontier") || strings.Contains(raw, "gpt-5") || strings.Contains(raw, "gpt-4o") || openaiReasoningRe.MatchString(raw) {
+		return "gemini-4-neon", false
+	}
+	// 9. Generic Medium tier (when not already matched above)
+	if strings.Contains(raw, "medium") {
+		return "gemini-4-hydrogen", false
+	}
+	// 10. Unknown / unrecognized model string: fall back to Flash floor transparently
 	return "flash", true
 }
 
@@ -205,22 +356,42 @@ func IsEstimatedModelTier(modelName string) bool {
 
 func TierIndex(tierID string) int {
 	switch strings.ToLower(strings.TrimSpace(tierID)) {
-	case "flash-lite":
-		return TierIdxFlashLite
-	case "flash":
-		return TierIdxFlash
-	case "balanced-medium":
-		return TierIdxBalancedMedium
+	case "gemini-4-carbon":
+		return TierIdxGemini4Carbon
+	case "gemini-4-neon":
+		return TierIdxGemini4Neon
+	case "gemini-4-hydrogen", "balanced-medium":
+		return TierIdxGemini4Hydrogen
+	case "gemini-3-pro":
+		return TierIdxGemini3Pro
+	case "gemini-3-flash":
+		return TierIdxGemini3Flash
+	case "claude-sonnet":
+		return TierIdxClaudeSonnet
 	case "pro":
 		return TierIdxPro
+	case "flash":
+		return TierIdxFlash
+	case "flash-lite":
+		return TierIdxFlashLite
 	default:
 		switch ClassifyModelTier(tierID) {
-		case "flash-lite":
-			return TierIdxFlashLite
-		case "balanced-medium":
-			return TierIdxBalancedMedium
+		case "gemini-4-carbon":
+			return TierIdxGemini4Carbon
+		case "gemini-4-neon":
+			return TierIdxGemini4Neon
+		case "gemini-4-hydrogen":
+			return TierIdxGemini4Hydrogen
+		case "gemini-3-pro":
+			return TierIdxGemini3Pro
+		case "gemini-3-flash":
+			return TierIdxGemini3Flash
+		case "claude-sonnet":
+			return TierIdxClaudeSonnet
 		case "pro":
 			return TierIdxPro
+		case "flash-lite":
+			return TierIdxFlashLite
 		default:
 			return TierIdxFlash
 		}
@@ -229,14 +400,24 @@ func TierIndex(tierID string) int {
 
 func TierIDFromIndex(idx int) string {
 	switch idx {
-	case TierIdxFlashLite:
-		return "flash-lite"
-	case TierIdxFlash:
-		return "flash"
-	case TierIdxBalancedMedium:
-		return "balanced-medium"
+	case TierIdxGemini4Carbon:
+		return "gemini-4-carbon"
+	case TierIdxGemini4Neon:
+		return "gemini-4-neon"
+	case TierIdxGemini4Hydrogen:
+		return "gemini-4-hydrogen"
+	case TierIdxGemini3Pro:
+		return "gemini-3-pro"
+	case TierIdxGemini3Flash:
+		return "gemini-3-flash"
+	case TierIdxClaudeSonnet:
+		return "claude-sonnet"
 	case TierIdxPro:
 		return "pro"
+	case TierIdxFlash:
+		return "flash"
+	case TierIdxFlashLite:
+		return "flash-lite"
 	default:
 		return "flash"
 	}
@@ -270,7 +451,14 @@ func LoadConfig(dataDir string) Config {
 			}
 			if json.Unmarshal(raw, &parsed) == nil {
 				for tierID, ov := range parsed.Tiers {
-					t, ok := tiers[tierID]
+					targetID := tierID
+					if targetID == "balanced-medium" {
+						if _, hasHyd := parsed.Tiers["gemini-4-hydrogen"]; hasHyd {
+							continue
+						}
+						targetID = "gemini-4-hydrogen"
+					}
+					t, ok := tiers[targetID]
 					if !ok || ov == nil {
 						continue
 					}
@@ -286,7 +474,7 @@ func LoadConfig(dataDir string) Config {
 					apply("longInputPer1M", &t.LongInputPer1M)
 					apply("longCacheReadPer1M", &t.LongCacheReadPer1M)
 					apply("longOutputPer1M", &t.LongOutputPer1M)
-					tiers[tierID] = t
+					tiers[targetID] = t
 				}
 				if c := strings.ToUpper(strings.TrimSpace(parsed.Currency)); c != "" {
 					if len(c) > 6 {
@@ -328,6 +516,9 @@ func SaveConfig(dataDir string, payload SavePayload) (Config, error) {
 	nextTiers := make(map[string]map[string]float64, len(current.Tiers))
 	for tierID, base := range current.Tiers {
 		inc := payload.Tiers[tierID]
+		if inc == nil && tierID == "gemini-4-hydrogen" {
+			inc = payload.Tiers["balanced-medium"]
+		}
 		sanitize := func(k string, fallback float64) (float64, bool) {
 			if inc != nil {
 				if v, ok := inc[k]; ok && v != nil && *v >= 0 && !math.IsNaN(*v) {
@@ -398,7 +589,7 @@ func priceAtTierRaw(tier Tier, inputTokens, cacheReadTokens, outputTokens int64)
 		(float64(outputTokens)/1_000_000.0)*outRate
 }
 
-// PriceAtTier computes exact USD cost for a single generation if priced under a specific reference tier (e.g. "flash" or "pro").
+// PriceAtTier computes exact USD cost for a single generation if priced under a specific reference tier.
 func PriceAtTier(tier Tier, inputTokens, cacheReadTokens, outputTokens int64) float64 {
 	return RoundUSD(priceAtTierRaw(tier, inputTokens, cacheReadTokens, outputTokens))
 }
@@ -438,10 +629,10 @@ func PriceGeneration(modelName string, inputTokens, cacheReadTokens, outputToken
 	warmTargetNew := float64(promptTokens) * 0.12
 	idealWarm := (warmTargetNew/1_000_000.0)*inRate + (warmTargetCached/1_000_000.0)*cacheRate + outCost
 
-	flashTier := tiers["flash"]
-	proTier := tiers["pro"]
+	flashTier := FlashCounterfactualTier(tiers)
+	frontierTier := FrontierCounterfactualTier(tiers)
 	rawFlash := priceAtTierRaw(flashTier, inputTokens, cacheReadTokens, outputTokens)
-	rawPro := priceAtTierRaw(proTier, inputTokens, cacheReadTokens, outputTokens)
+	rawPro := priceAtTierRaw(frontierTier, inputTokens, cacheReadTokens, outputTokens)
 
 	pricingConf := ConfidenceExact
 	if isEstimated {
@@ -480,7 +671,7 @@ func tierRatesForContext(tier Tier, isLong bool) (float64, float64, float64) {
 	return tier.InputPer1M, tier.CacheReadPer1M, tier.OutputPer1M
 }
 
-func PriceTokenBuckets(buckets [4][2]TokenBucket, cfg *Config) PricedPortfolio {
+func PriceTokenBuckets(buckets TierMatrix, cfg *Config) PricedPortfolio {
 	var tiers map[string]Tier
 	if cfg != nil && len(cfg.Tiers) > 0 {
 		tiers = cfg.Tiers
@@ -488,8 +679,8 @@ func PriceTokenBuckets(buckets [4][2]TokenBucket, cfg *Config) PricedPortfolio {
 		tiers = DefaultTiers()
 	}
 
-	flashTier := tiers["flash"]
-	proTier := tiers["pro"]
+	flashTier := FlashCounterfactualTier(tiers)
+	frontierTier := FrontierCounterfactualTier(tiers)
 
 	var (
 		actual, listBase, isoFlash, isoPro float64
@@ -497,7 +688,7 @@ func PriceTokenBuckets(buckets [4][2]TokenBucket, cfg *Config) PricedPortfolio {
 		gens                               int
 	)
 
-	for tierIdx := 0; tierIdx < 4; tierIdx++ {
+	for tierIdx := 0; tierIdx < NumTiers; tierIdx++ {
 		tier, ok := tiers[TierIDFromIndex(tierIdx)]
 		if !ok {
 			tier = flashTier
@@ -510,7 +701,7 @@ func PriceTokenBuckets(buckets [4][2]TokenBucket, cfg *Config) PricedPortfolio {
 			isLong := longIdx == 1
 			inRate, cacheRate, outRate := tierRatesForContext(tier, isLong)
 			fIn, fCache, fOut := tierRatesForContext(flashTier, isLong)
-			pIn, pCache, pOut := tierRatesForContext(proTier, isLong)
+			pIn, pCache, pOut := tierRatesForContext(frontierTier, isLong)
 
 			prompt := b.UncachedInput + b.CacheRead
 			uM := float64(b.UncachedInput) / 1_000_000.0

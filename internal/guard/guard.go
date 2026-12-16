@@ -26,6 +26,7 @@ import (
 const (
 	DefaultCliffWarnTokens int64 = 170_000
 	maxHookStdinBytes            = 256 * 1024
+	watermarkSchemaVersion       = 2
 )
 
 var (
@@ -210,8 +211,12 @@ func AdvanceWatermark(dataDir, convID, transcriptPath, cwd, gitBranch, headSHA, 
 	if !exists {
 		wm = models.SessionWatermark{
 			ConversationID:          cleanID,
+			SchemaVersion:           watermarkSchemaVersion,
 			LastCliffWarnCompaction: -1,
 		}
+	} else if wm.SchemaVersion != watermarkSchemaVersion {
+		resetWatermarkScanState(&wm)
+		wm.SchemaVersion = watermarkSchemaVersion
 	}
 	if transcriptPath != "" {
 		wm.TranscriptPath = transcriptPath
@@ -659,8 +664,9 @@ func scanTranscriptDelta(wm *models.SessionWatermark, hookModel string) error {
 }
 
 func resetWatermarkScanState(wm *models.SessionWatermark) {
+	wm.SchemaVersion = watermarkSchemaVersion
 	wm.ByteOffset = 0
-	wm.Buckets = [4][2]pricing.TokenBucket{}
+	wm.Buckets = pricing.TierMatrix{}
 	wm.Generations = 0
 	wm.Compactions = 0
 	wm.PrevPromptTokens = 0

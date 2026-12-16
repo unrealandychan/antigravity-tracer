@@ -438,7 +438,7 @@ func buildCohortMedianProfile(peers []SessionProfile, label string, bucketID, bu
 }
 
 func chooseReferenceTier(a, b SessionProfile) string {
-	if a.ModelTier == "pro" || b.ModelTier == "pro" || a.ModelTier == "balanced-medium" || b.ModelTier == "balanced-medium" || a.CliffExposurePct > 0 || b.CliffExposurePct > 0 {
+	if pricing.IsFrontierTier(a.ModelTier) || pricing.IsFrontierTier(b.ModelTier) || a.CliffExposurePct > 0 || b.CliffExposurePct > 0 {
 		return "pro"
 	}
 	return "flash"
@@ -914,7 +914,7 @@ func CompareSessions(opts Options) Report {
 	cohortPeerCount = len(cohortPool)
 
 	refHint := "flash"
-	if sessionA.ModelTier == "pro" || sessionA.ModelTier == "balanced-medium" || sessionA.CliffExposurePct > 0 {
+	if pricing.IsFrontierTier(sessionA.ModelTier) || sessionA.CliffExposurePct > 0 {
 		refHint = "pro"
 	}
 	cohortProfile, qRef := buildCohortMedianProfile(cohortPool, cohortLabel, sessionA.BucketID, sessionA.BucketLabel, len(sessionA.TurnCurve), refHint)

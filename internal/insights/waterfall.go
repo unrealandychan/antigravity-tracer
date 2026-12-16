@@ -139,7 +139,7 @@ func runCounterfactualWaterfall(in GovernanceInput, scope string, warmHit float6
 	if in.PricingConfig != nil && len(in.PricingConfig.Tiers) > 0 {
 		tiers = in.PricingConfig.Tiers
 	}
-	flashTier := tiers["flash"]
+	flashTier := pricing.FlashCounterfactualTier(tiers)
 	s := in.Summary
 	pricingConf := resolveSummaryPricingConfidence(in)
 
@@ -217,7 +217,7 @@ func runCounterfactualWaterfall(in GovernanceInput, scope string, warmHit float6
 		}
 		tID := pricing.ClassifyModelTier(d.Model)
 		ownFlashPot := d.OwnFlashPotentialUSD
-		if ownFlashPot == 0 && len(d.Children) == 0 && ownCost > 0 && d.IsoFlashCostUSD > 0 && dConf != "estimated_auto" && tID != "flash" && tID != "flash-lite" {
+		if ownFlashPot == 0 && len(d.Children) == 0 && ownCost > 0 && d.IsoFlashCostUSD > 0 && dConf != "estimated_auto" && !pricing.IsFlashTier(tID) {
 			ownFlashPot = math.Max(0, ownCost-d.IsoFlashCostUSD)
 		}
 		resSubs = append(resSubs, residualSubagent{
@@ -633,7 +633,7 @@ func runCounterfactualWaterfall(in GovernanceInput, scope string, warmHit float6
 	if pricingConf != "estimated_auto" {
 		if len(resTurns) > 0 {
 			for _, rt := range resTurns {
-				if rt.pricingConf != "exact" || !rt.isReadOnly || rt.tierID == "flash" || rt.tierID == "flash-lite" {
+				if rt.pricingConf != "exact" || !rt.isReadOnly || pricing.IsFlashTier(rt.tierID) {
 					continue
 				}
 				readOnlyProTurnCount++
@@ -692,7 +692,7 @@ func runCounterfactualWaterfall(in GovernanceInput, scope string, warmHit float6
 	eligibleSubCount := 0
 	if len(resSubs) > 0 {
 		for _, rs := range resSubs {
-			if rs.pricingConf == "estimated_auto" || rs.tierID == "flash" || rs.tierID == "flash-lite" {
+			if rs.pricingConf == "estimated_auto" || pricing.IsFlashTier(rs.tierID) {
 				continue
 			}
 			if rs.node.IsReadOnly && rs.resFlashPot > 0 {

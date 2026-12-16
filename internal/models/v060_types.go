@@ -174,7 +174,8 @@ type SessionWatermark struct {
 	PrevPromptTokens        int64                     `json:"prevPromptTokens,omitempty"`
 	LatestContextTokens     int64                     `json:"latestContextTokens"`
 	PeakContextTokens       int64                     `json:"peakContextTokens"`
-	Buckets                 [4][2]pricing.TokenBucket `json:"buckets"`
+	SchemaVersion           int                `json:"schemaVersion,omitempty"`
+	Buckets                 pricing.TierMatrix `json:"buckets"`
 	SpawnedChildIDs         []string                  `json:"spawnedChildIds,omitempty"`
 	OwnCostUSD              float64                   `json:"ownCostUsd"`
 	SubagentCostUSD         float64                   `json:"subagentCostUsd,omitempty"`

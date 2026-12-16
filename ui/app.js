@@ -1511,7 +1511,17 @@
     badge.textContent = state.pricing.hasOverrides ? 'Custom Overrides Active' : 'Default Reference Rates';
     badge.className = 'panel-badge ' + (state.pricing.hasOverrides ? 'is-warn' : 'is-ok');
 
-    const order = ['flash-lite', 'flash', 'balanced-medium', 'pro'];
+    const order = [
+      'gemini-4-carbon',
+      'gemini-4-neon',
+      'gemini-4-hydrogen',
+      'gemini-3-pro',
+      'gemini-3-flash',
+      'claude-sonnet',
+      'pro',
+      'flash',
+      'flash-lite',
+    ];
     const tiers = state.pricing.tiers || {};
     tbody.innerHTML = order.map(function (id) {
       const t = tiers[id];

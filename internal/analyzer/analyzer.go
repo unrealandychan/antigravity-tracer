@@ -899,7 +899,7 @@ func AnalyzeTranscriptReader(r io.Reader, opts AnalyzeOptions) models.SessionPul
 					break
 				}
 			}
-			if pricingConf == pricing.ConfidenceExact && priced.TierID != "flash" && priced.TierID != "flash-lite" {
+			if pricingConf == pricing.ConfidenceExact && !pricing.IsFlashTier(priced.TierID) {
 				turnFlashSave := math.Max(0, priced.RawActualCostUSD-priced.RawFlashCounterfactualUSD)
 				exactFlashRightSizePotential += turnFlashSave
 				if isReadOnlyExp {

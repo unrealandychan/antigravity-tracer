@@ -56,22 +56,34 @@ func TestPricingModernModelsAndConfidence(t *testing.T) {
 		wantConf  string
 		wantIsEst bool
 	}{
+		{"gemini-4-carbon-high", "gemini-4-carbon", "exact", false},
+		{"gemini-4-carbon-medium", "gemini-4-carbon", "exact", false},
+		{"gemini-4-argon-low", "gemini-4-carbon", "exact", false},
+		{"gemini-4-neon-medium", "gemini-4-neon", "exact", false},
+		{"gemini-4-neon-high", "gemini-4-neon", "exact", false},
+		{"gemini-4-neon-xhigh", "gemini-4-neon", "exact", false},
+		{"gemini-pro-orchestrator", "gemini-4-neon", "exact", false},
+		{"gemini-4-hydrogen-high", "gemini-4-hydrogen", "exact", false},
+		{"gemini-4-hydrogen-medium", "gemini-4-hydrogen", "exact", false},
+		{"gemini-4-balanced-medium", "gemini-4-hydrogen", "exact", false},
+		{"gemini-4-medium", "gemini-4-hydrogen", "exact", false},
+		{"gemini-3.1-pro-high", "gemini-3-pro", "exact", false},
+		{"gemini-3-pro", "gemini-3-pro", "exact", false},
+		{"gemini-3.8-flash-medium", "gemini-3-flash", "exact", false},
+		{"gemini-3.8-flash-high", "gemini-3-flash", "exact", false},
+		{"gemini-3.7-flash-low", "gemini-3-flash", "exact", false},
+		{"claude-opus-5-5-max", "gemini-4-carbon", "exact", false},
+		{"claude-opus-4", "gemini-4-carbon", "exact", false},
+		{"claude-sonnet-5-5-high", "claude-sonnet", "exact", false},
+		{"claude-sonnet-4", "claude-sonnet", "exact", false},
+		{"claude-3.5-haiku", "flash", "exact", false},
+		{"gemini-2.5-pro", "pro", "exact", false},
+		{"gemini-2.5-flash", "flash", "exact", false},
 		{"gemini-2.5-flash-lite", "flash-lite", "exact", false},
 		{"gpt-4o-mini", "flash-lite", "exact", false},
-		{"gemini-3.8-flash-medium", "flash", "exact", false},
-		{"gemini-3.8-flash-high", "flash", "exact", false},
-		{"claude-3.5-haiku", "flash", "exact", false},
-		{"gemini-4-balanced-medium", "balanced-medium", "exact", false},
-		{"gemini-4-medium", "balanced-medium", "exact", false},
-		{"gemini-4-neon-medium", "pro", "exact", false},
-		{"gemini-4-neon-high", "pro", "exact", false},
-		{"gemini-4-neon-xhigh", "pro", "exact", false},
-		{"gemini-3-pro", "pro", "exact", false},
-		{"claude-sonnet-4", "pro", "exact", false},
-		{"claude-opus-4", "pro", "exact", false},
-		{"gpt-5", "pro", "exact", false},
-		{"gpt-4o", "pro", "exact", false},
-		{"o3", "pro", "exact", false},
+		{"gpt-5", "gemini-4-neon", "exact", false},
+		{"gpt-4o", "gemini-4-neon", "exact", false},
+		{"o3", "gemini-4-neon", "exact", false},
 		{"auto", "flash", "estimated_auto", true},
 		{"inherit", "flash", "estimated_auto", true},
 		{"", "flash", "estimated_auto", true},
@@ -94,19 +106,41 @@ func TestPricingModernModelsAndConfidence(t *testing.T) {
 		}
 	}
 
-	// Verify >200K surcharge applies to pro, NOT flash.
-	proLong := pricing.PriceGeneration("gemini-3-pro", 50_000, 200_000, 2_000, &cfg)
-	if !proLong.IsLongContext || !proLong.HasLongContextSurcharge {
-		t.Fatalf("expected pro >200K turn to have long-context surcharge: %+v", proLong)
+	// Verify >200K surcharge applies to Gemini 3.1 Pro & Gemini 2.5 Pro, NOT Gemini 4 Neon/Carbon or Gemini 3.8 Flash.
+	pro3Long := pricing.PriceGeneration("gemini-3.1-pro-high", 50_000, 200_000, 2_000, &cfg)
+	if !pro3Long.IsLongContext || !pro3Long.HasLongContextSurcharge {
+		t.Fatalf("expected gemini-3.1-pro >200K turn to have long-context surcharge: %+v", pro3Long)
 	}
-	wantProLong := pricing.RoundUSD((50_000.0/1e6)*2.5 + (200_000.0/1e6)*0.25 + (2_000.0/1e6)*15.0)
-	if math.Abs(proLong.ActualCostUSD-wantProLong) > 1e-6 {
-		t.Fatalf("pro >200K cost = %.6f, want %.6f", proLong.ActualCostUSD, wantProLong)
+	wantPro3Long := pricing.RoundUSD((50_000.0/1e6)*4.0 + (200_000.0/1e6)*0.4 + (2_000.0/1e6)*18.0)
+	if math.Abs(pro3Long.ActualCostUSD-wantPro3Long) > 1e-6 {
+		t.Fatalf("gemini-3.1-pro >200K cost = %.6f, want %.6f", pro3Long.ActualCostUSD, wantPro3Long)
+	}
+
+	neonLong := pricing.PriceGeneration("gemini-4-neon-medium", 50_000, 200_000, 2_000, &cfg)
+	if !neonLong.IsLongContext || neonLong.HasLongContextSurcharge {
+		t.Fatalf("expected gemini-4-neon >200K turn to have NO surcharge (flat across 1M): %+v", neonLong)
+	}
+	wantNeonLong := pricing.RoundUSD((50_000.0/1e6)*3.0 + (200_000.0/1e6)*0.15 + (2_000.0/1e6)*15.0)
+	if math.Abs(neonLong.ActualCostUSD-wantNeonLong) > 1e-6 {
+		t.Fatalf("gemini-4-neon >200K cost = %.6f, want %.6f", neonLong.ActualCostUSD, wantNeonLong)
+	}
+
+	carbonLong := pricing.PriceGeneration("gemini-4-carbon-high", 50_000, 200_000, 2_000, &cfg)
+	if !carbonLong.IsLongContext || carbonLong.HasLongContextSurcharge {
+		t.Fatalf("expected gemini-4-carbon >200K turn to have NO surcharge (flat across 1M): %+v", carbonLong)
+	}
+	wantCarbonLong := pricing.RoundUSD((50_000.0/1e6)*4.0 + (200_000.0/1e6)*0.20 + (2_000.0/1e6)*20.0)
+	if math.Abs(carbonLong.ActualCostUSD-wantCarbonLong) > 1e-6 {
+		t.Fatalf("gemini-4-carbon >200K cost = %.6f, want %.6f", carbonLong.ActualCostUSD, wantCarbonLong)
 	}
 
 	flashLong := pricing.PriceGeneration("gemini-3.8-flash-medium", 50_000, 200_000, 2_000, &cfg)
 	if !flashLong.IsLongContext || flashLong.HasLongContextSurcharge {
-		t.Fatalf("expected flash >200K turn to have NO surcharge: %+v", flashLong)
+		t.Fatalf("expected gemini-3.8-flash >200K turn to have NO surcharge: %+v", flashLong)
+	}
+	wantFlashLong := pricing.RoundUSD((50_000.0/1e6)*0.75 + (200_000.0/1e6)*0.075 + (2_000.0/1e6)*3.75)
+	if math.Abs(flashLong.ActualCostUSD-wantFlashLong) > 1e-6 {
+		t.Fatalf("gemini-3.8-flash >200K cost = %.6f, want %.6f", flashLong.ActualCostUSD, wantFlashLong)
 	}
 
 	// Verify SaveConfig + Reset.

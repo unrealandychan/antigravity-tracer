@@ -53,13 +53,13 @@ type branchAccumulator struct {
 	estTurns      int
 	peakCtx       int64
 	baselineSum   int64
-	parentMat     [4][2]pricing.TokenBucket
-	subMat        [4][2]pricing.TokenBucket
-	roMat         [4][2]pricing.TokenBucket
-	subROMat      [4][2]pricing.TokenBucket
-	coldEx        [4][2]int64
-	dupMat        [4][2]int64
-	truncMat      [4][2]int64
+	parentMat     pricing.TierMatrix
+	subMat        pricing.TierMatrix
+	roMat         pricing.TierMatrix
+	subROMat      pricing.TierMatrix
+	coldEx        pricing.TokenMatrix
+	dupMat        pricing.TokenMatrix
+	truncMat      pricing.TokenMatrix
 	causes        map[string]int
 	skills        map[string]*RollupSkillStat
 	slash         map[string]int
@@ -185,9 +185,9 @@ func GetBranchFinops(opts BranchOptions) models.BranchFinops {
 			continue
 		}
 
-		var treeParentMat, treeSubMat, treeCombMat [4][2]pricing.TokenBucket
-		var treeROMat, treeSubROMat [4][2]pricing.TokenBucket
-		var treeColdEx, treeDupMat, treeTruncMat [4][2]int64
+		var treeParentMat, treeSubMat, treeCombMat pricing.TierMatrix
+		var treeROMat, treeSubROMat pricing.TierMatrix
+		var treeColdEx, treeDupMat, treeTruncMat pricing.TokenMatrix
 		var treeWarmNew, treeWarmCache, treeDupTok, treePeakCtx int64
 		var treeSubs, treeColdCnt, treeDupCnt, treeLongTurns, treeSurTurns, treeEstTurns int
 		var treeTools, treeErrs, treeTruncCalls, treeMCPCalls int
@@ -555,7 +555,7 @@ func GetBranchFinops(opts BranchOptions) models.BranchFinops {
 }
 
 func finalizeBranchAccumulator(agg *branchAccumulator, pCfg *pricing.Config) (models.BranchSlice, models.GovernanceReport) {
-	var combMat [4][2]pricing.TokenBucket
+	var combMat pricing.TierMatrix
 	addBucketsInto(&combMat, agg.parentMat)
 	addBucketsInto(&combMat, agg.subMat)
 
