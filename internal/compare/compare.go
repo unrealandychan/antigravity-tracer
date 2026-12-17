@@ -51,6 +51,7 @@ type SessionProfile struct {
 	AvoidableWasteUSD         float64          `json:"avoidableWasteUsd"`
 	AvoidableWastePct         float64          `json:"avoidableWastePct"`
 	CliffExposurePct          float64          `json:"cliffExposurePct"`
+	SurchargeCliffPct         float64          `json:"surchargeCliffPct,omitempty"`
 	ContextSlopeTokensPerTurn int64            `json:"contextSlopeTokensPerTurn"`
 	PeakContextTokens         int64            `json:"peakContextTokens"`
 	TurnCurve                 []TurnCurvePoint `json:"turnCurve"`
@@ -220,6 +221,7 @@ func BuildProfileFromPulse(p models.SessionPulse) SessionProfile {
 		wastePct = math.Min(100.0, round1((wasteUSD/s.ActualCostUSD)*100.0))
 	}
 	cliffPct := math.Min(100.0, round1((float64(p.CacheInsights.LongContextGenerations)/denomGens)*100.0))
+	surchargeCliffPct := math.Min(100.0, round1((float64(p.CacheInsights.SurchargeLongContextGenerations)/denomGens)*100.0))
 	slope := int64(math.Round(float64(s.TotalNewInputTokens) / denomGens))
 
 	curve := make([]TurnCurvePoint, 0, len(p.Turns))
@@ -278,6 +280,7 @@ func BuildProfileFromPulse(p models.SessionPulse) SessionProfile {
 		AvoidableWasteUSD:         wasteUSD,
 		AvoidableWastePct:         wastePct,
 		CliffExposurePct:          cliffPct,
+		SurchargeCliffPct:         surchargeCliffPct,
 		ContextSlopeTokensPerTurn: slope,
 		PeakContextTokens:         s.PeakContextTokens,
 		TurnCurve:                 curve,
@@ -291,6 +294,7 @@ func buildCohortMedianProfile(peers []SessionProfile, label string, bucketID, bu
 		isoF, isoFpt, isoP, isoPpt       []float64
 		warmHits, ovHits                 []float64
 		wasteUSD, wastePct, cliffPct     []float64
+		surchargeCliffPct                []float64
 		slopes, peaks, scores            []float64
 	)
 
@@ -315,6 +319,7 @@ func buildCohortMedianProfile(peers []SessionProfile, label string, bucketID, bu
 		wasteUSD = append(wasteUSD, pr.AvoidableWasteUSD)
 		wastePct = append(wastePct, pr.AvoidableWastePct)
 		cliffPct = append(cliffPct, pr.CliffExposurePct)
+		surchargeCliffPct = append(surchargeCliffPct, pr.SurchargeCliffPct)
 		slopes = append(slopes, float64(pr.ContextSlopeTokensPerTurn))
 		peaks = append(peaks, float64(pr.PeakContextTokens))
 		scores = append(scores, float64(pr.FinopsScore))
@@ -431,6 +436,7 @@ func buildCohortMedianProfile(peers []SessionProfile, label string, bucketID, bu
 		AvoidableWasteUSD:         pricing.RoundUSD(medianFloat(wasteUSD)),
 		AvoidableWastePct:         round1(medianFloat(wastePct)),
 		CliffExposurePct:          round1(medianFloat(cliffPct)),
+		SurchargeCliffPct:         round1(medianFloat(surchargeCliffPct)),
 		ContextSlopeTokensPerTurn: int64(math.Round(medianFloat(slopes))),
 		PeakContextTokens:         int64(math.Round(medianFloat(peaks))),
 		TurnCurve:                 curve,
@@ -438,7 +444,7 @@ func buildCohortMedianProfile(peers []SessionProfile, label string, bucketID, bu
 }
 
 func chooseReferenceTier(a, b SessionProfile) string {
-	if pricing.IsFrontierTier(a.ModelTier) || pricing.IsFrontierTier(b.ModelTier) || a.CliffExposurePct > 0 || b.CliffExposurePct > 0 {
+	if pricing.IsFrontierTier(a.ModelTier) || pricing.IsFrontierTier(b.ModelTier) || a.SurchargeCliffPct > 0 || b.SurchargeCliffPct > 0 {
 		return "pro"
 	}
 	return "flash"
@@ -509,7 +515,7 @@ func computeDeltasAndVerdict(a, target SessionProfile, baselineKind string) (Del
 
 	tierLabel := "Flash"
 	if refTier == "pro" {
-		tierLabel = "Pro"
+		tierLabel = "Frontier (Neon)"
 	}
 
 	var headline string
@@ -549,8 +555,14 @@ func computeDeltasAndVerdict(a, target SessionProfile, baselineKind string) (Del
 			reasons = append(reasons, fmt.Sprintf("avoidable waste stayed low at %.1f%% of spend", a.AvoidableWastePct))
 		}
 	}
-	if cliffDiffPts >= 5.0 {
-		reasons = append(reasons, fmt.Sprintf("%.0f%% of turns crossed the 200K 2x rate cliff", a.CliffExposurePct))
+	if a.SurchargeCliffPct > 0 && round1(a.SurchargeCliffPct-target.SurchargeCliffPct) >= 5.0 {
+		reasons = append(reasons, fmt.Sprintf("%.0f%% of turns crossed the 200K 1.5x-2x surcharge cliff", a.SurchargeCliffPct))
+	} else if cliffDiffPts >= 5.0 {
+		if a.SurchargeCliffPct > 0 {
+			reasons = append(reasons, fmt.Sprintf("%.0f%% of turns exceeded 200K tokens (%.0f%% paid the 1.5x-2x Pro surcharge)", a.CliffExposurePct, a.SurchargeCliffPct))
+		} else {
+			reasons = append(reasons, fmt.Sprintf("%.0f%% of turns crossed the 200K context-rot guide (flat-priced to 1M)", a.CliffExposurePct))
+		}
 	} else if math.Abs(slopeDiffPct) >= 15.0 {
 		if slopeDiffPct < 0 {
 			reasons = append(reasons, fmt.Sprintf("context growth slope was %.0f%% gentler (%d new tok/turn)", math.Abs(slopeDiffPct), a.ContextSlopeTokensPerTurn))
@@ -914,7 +926,7 @@ func CompareSessions(opts Options) Report {
 	cohortPeerCount = len(cohortPool)
 
 	refHint := "flash"
-	if pricing.IsFrontierTier(sessionA.ModelTier) || sessionA.CliffExposurePct > 0 {
+	if pricing.IsFrontierTier(sessionA.ModelTier) || sessionA.SurchargeCliffPct > 0 {
 		refHint = "pro"
 	}
 	cohortProfile, qRef := buildCohortMedianProfile(cohortPool, cohortLabel, sessionA.BucketID, sessionA.BucketLabel, len(sessionA.TurnCurve), refHint)

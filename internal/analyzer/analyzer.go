@@ -2861,6 +2861,7 @@ func GetDemoTelemetry(dataDir string, fallbackReason *string) models.SessionPuls
 	}
 
 	var cum, parentActual, parentList, parentSave, parentIsoFlash, parentIsoPro float64
+	var parentROFlashPotential, demoColdMissExtraUSD float64
 	var parentNew, parentCache, parentOut int64
 	turns := make([]models.Turn, 0, len(rawTurns))
 	for _, rt := range rawTurns {
@@ -2876,6 +2877,16 @@ func GetDemoTelemetry(dataDir string, fallbackReason *string) models.SessionPuls
 		parentSave = pricing.RoundUSD(parentSave + pr.CacheSavingsUSD)
 		parentIsoFlash = pricing.RoundUSD(parentIsoFlash + pr.FlashCounterfactualUSD)
 		parentIsoPro = pricing.RoundUSD(parentIsoPro + pr.ProCounterfactualUSD)
+		if rt.gen <= 3 && !pricing.IsFlashTier(pr.TierID) {
+			parentROFlashPotential = pricing.RoundUSD(parentROFlashPotential + math.Max(0, pr.ActualCostUSD-pr.FlashCounterfactualUSD))
+		}
+		if rt.anom != nil && *rt.anom == "model_switch" && prompt > 0 {
+			idealUncached := 0.12 * float64(prompt)
+			if float64(rt.in) > idealUncached {
+				reclaimed := float64(rt.in) - idealUncached
+				demoColdMissExtraUSD = pricing.RoundUSD(demoColdMissExtraUSD + (reclaimed/1_000_000.0)*math.Max(0, pr.Rates.InRate-pr.Rates.CacheRate))
+			}
+		}
 		parentNew += rt.in
 		parentCache += rt.cache
 		parentOut += rt.out
@@ -3064,8 +3075,8 @@ func GetDemoTelemetry(dataDir string, fallbackReason *string) models.SessionPuls
 		CacheSavingsUSD:                   totalSave,
 		CacheSavingsPct:                   pricing.Round2((totalSave / totalList) * 100.0),
 		FlashRightSizePotentialUSD:        pricing.RoundUSD(totalActual * 0.42),
-		ReadOnlyFlashPotentialUSD:         0.0184,
-		SubagentReadOnlyFlashPotentialUSD: 0.0135,
+		ReadOnlyFlashPotentialUSD:         parentROFlashPotential,
+		SubagentReadOnlyFlashPotentialUSD: subTree[0].OwnReadOnlyFlashPotentialUSD,
 		PricingConfidence:                 "exact",
 		IsoFlashCostUSD:                   pricing.RoundUSD(parentIsoFlash + subIsoFlash),
 		IsoProCostUSD:                     pricing.RoundUSD(parentIsoPro + subIsoPro),
@@ -3092,14 +3103,15 @@ func GetDemoTelemetry(dataDir string, fallbackReason *string) models.SessionPuls
 		LongContextGenerations: 0,
 	}
 
+	demoDupReadCostUSD := 0.0044
 	wasteLedger := models.WasteLedger{
-		TotalWasteUSD:        0.0362,
+		TotalWasteUSD:        pricing.RoundUSD(demoColdMissExtraUSD + demoDupReadCostUSD),
 		ColdMissCount:        1,
-		ColdMissExtraCostUSD: 0.0318,
-		ColdMissEvents:       []models.ColdMissEvent{{GenerationIndex: 5, StepIndex: 16, Cause: "model_switch", PromptTokens: 44200, CacheHitRate: 28.1, ExtraCostUSD: 0.0318}},
+		ColdMissExtraCostUSD: demoColdMissExtraUSD,
+		ColdMissEvents:       []models.ColdMissEvent{{GenerationIndex: 5, StepIndex: 16, Cause: "model_switch", PromptTokens: 44200, CacheHitRate: 28.1, ExtraCostUSD: demoColdMissExtraUSD}},
 		DuplicateReadCount:   1,
 		DuplicateReadTokens:  3700,
-		DuplicateReadCostUSD: 0.0044,
+		DuplicateReadCostUSD: demoDupReadCostUSD,
 	}
 	toolInsights := models.ToolInsights{ErrorRatePct: 4.2, TruncatedCount: 1, MCPCallCount: 2, TruncatedExcessCarryUSD: 0.0021}
 	subFlat := append([]models.SubagentNode{subTree[0]}, subTree[0].Children...)
@@ -3156,7 +3168,7 @@ func GetDemoTelemetry(dataDir string, fallbackReason *string) models.SessionPuls
 		Pricing: models.PulsePricing{
 			Currency:        pCfg.Currency,
 			HasOverrides:    pCfg.HasOverrides,
-			ActiveTierRates: pCfg.Tiers["pro"],
+			ActiveTierRates: pCfg.Tiers[pricing.ClassifyModelTier("gemini-3-pro")],
 		},
 		Conversations: []models.ConversationMeta{
 			{ConversationID: "demo-local-session", Title: "Demo Showcase: Multi-Agent API Router Refactor & Cache Audit", UpdatedAt: nowISO, UpdatedAtMs: nowMs, Cwd: strPtr("/workspace/order-router"), GitBranch: "feat/cache-tuning", HeadSHA: "a1b2c3d4e5f6", BranchSource: "hook"},

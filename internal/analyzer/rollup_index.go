@@ -24,7 +24,9 @@ import (
 	"github.com/unrealandychan/antigravity-tracer/internal/pricing"
 )
 
-const rollupIndexVersion = 9
+const rollupIndexVersion = 10
+
+var defaultRollupTiers = pricing.DefaultTiers()
 
 var (
 	gitCheckoutBranchRe = regexp.MustCompile(`(?m)\bgit\s+(?:checkout\s+-[bB]|switch\s+-[cC])\s+['"]?([A-Za-z0-9._/@-]+)['"]?`)
@@ -449,7 +451,7 @@ func applyLineToRecord(rec *SessionSummaryRecord, line []byte, loc *time.Locatio
 			if isLong {
 				cliffIdx = 1
 				rec.LongContextTurns++
-				if tierID == "pro" || tierID == "balanced-medium" {
+				if pricing.TierHasLongContextSurcharge(defaultRollupTiers[tierID]) {
 					rec.SurchargeTurns++
 				}
 			}
@@ -613,7 +615,7 @@ func applyLineToRecord(rec *SessionSummaryRecord, line []byte, loc *time.Locatio
 		bk.CacheRead += cacheTok
 		bk.Output += outTok
 
-		if !isEst && isReadOnlyExp && (tierID == "pro" || tierID == "balanced-medium") {
+		if !isEst && isReadOnlyExp && pricing.IsFrontierTier(tierID) {
 			rob := &rec.ReadOnlyBuckets[tierIdx][cliffIdx]
 			rob.Generations++
 			rob.UncachedInput += inTok
@@ -2299,17 +2301,15 @@ func buildDemoAccountFinops(dataDir, scopeWindow string) models.AccountFinops {
 		b.cost = pricing.RoundUSD(b.cost + m.RateCardCostUSD)
 		s0Tiers[m.TierID] = b
 	}
-	if b, ok := s0Tiers["pro"]; ok {
-		b.save = pricing.RoundUSD(dp.Summary.CacheSavingsUSD * 0.62)
-		s0Tiers["pro"] = b
+	var s0TotalPrompt int64
+	for _, b := range s0Tiers {
+		s0TotalPrompt += b.prompt
 	}
-	if b, ok := s0Tiers["balanced-medium"]; ok {
-		b.save = pricing.RoundUSD(dp.Summary.CacheSavingsUSD * 0.28)
-		s0Tiers["balanced-medium"] = b
-	}
-	if b, ok := s0Tiers["flash"]; ok {
-		b.save = pricing.RoundUSD(dp.Summary.CacheSavingsUSD * 0.10)
-		s0Tiers["flash"] = b
+	if s0TotalPrompt > 0 {
+		for k, b := range s0Tiers {
+			b.save = pricing.RoundUSD(dp.Summary.CacheSavingsUSD * (float64(b.prompt) / float64(s0TotalPrompt)))
+			s0Tiers[k] = b
+		}
 	}
 
 	specs := []demoSessSpec{
@@ -2366,8 +2366,8 @@ func buildDemoAccountFinops(dataDir, scopeWindow string) models.AccountFinops {
 				cost   float64
 				save   float64
 			}{
-				"pro":   {gens: 11, prompt: 224000, out: 5400, cost: 0.1290, save: 0.1680},
-				"flash": {gens: 3, prompt: 62000, out: 1400, cost: 0.0190, save: 0.0240},
+				"gemini-3-pro":   {gens: 11, prompt: 224000, out: 5400, cost: 0.1290, save: 0.1680},
+				"gemini-3-flash": {gens: 3, prompt: 62000, out: 1400, cost: 0.0190, save: 0.0240},
 			},
 			row: models.AccountSessionRow{
 				ConversationID:      "demo-peer-billing",
@@ -2408,7 +2408,7 @@ func buildDemoAccountFinops(dataDir, scopeWindow string) models.AccountFinops {
 				cost   float64
 				save   float64
 			}{
-				"flash": {gens: 6, prompt: 92400, out: 2400, cost: 0.0195, save: 0.0164},
+				"gemini-3-flash": {gens: 6, prompt: 92400, out: 2400, cost: 0.0195, save: 0.0164},
 			},
 			row: models.AccountSessionRow{
 				ConversationID:      "demo-peer-triage",
@@ -2449,8 +2449,8 @@ func buildDemoAccountFinops(dataDir, scopeWindow string) models.AccountFinops {
 				cost   float64
 				save   float64
 			}{
-				"balanced-medium": {gens: 9, prompt: 158000, out: 4300, cost: 0.1120, save: 0.1040},
-				"flash":           {gens: 3, prompt: 50000, out: 1600, cost: 0.0240, save: 0.0280},
+				"gemini-4-hydrogen": {gens: 9, prompt: 158000, out: 4300, cost: 0.1120, save: 0.1040},
+				"gemini-3-flash":    {gens: 3, prompt: 50000, out: 1600, cost: 0.0240, save: 0.0280},
 			},
 			row: models.AccountSessionRow{
 				ConversationID:      "demo-peer-webhooks",
@@ -2491,7 +2491,7 @@ func buildDemoAccountFinops(dataDir, scopeWindow string) models.AccountFinops {
 				cost   float64
 				save   float64
 			}{
-				"pro": {gens: 9, prompt: 220000, out: 4200, cost: 0.0940, save: 0.1570},
+				"gemini-3-pro": {gens: 9, prompt: 220000, out: 4200, cost: 0.0940, save: 0.1570},
 			},
 			row: models.AccountSessionRow{
 				ConversationID:      "demo-peer-schema",
@@ -2523,11 +2523,9 @@ func buildDemoAccountFinops(dataDir, scopeWindow string) models.AccountFinops {
 		wsMap := make(map[string]*models.WorkspaceSlice)
 		wsCache := make(map[string]int64)
 		tierMap := make(map[string]*models.ModelTierSlice)
-		tierLabels := map[string]string{
-			"pro":             "Pro / Frontier Tier",
-			"balanced-medium": "Balanced / Medium Tier",
-			"flash":           "Flash Tier (Default / Auto)",
-			"flash-lite":      "Flash-Lite / Mini Tier",
+		tierLabels := make(map[string]string, len(defaultRollupTiers))
+		for id, tr := range defaultRollupTiers {
+			tierLabels[id] = tr.Label
 		}
 		var warmSum, warmWeight float64
 

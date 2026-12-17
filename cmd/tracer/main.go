@@ -764,17 +764,21 @@ func renderContextTaxAuditCLI(audit models.ContextTaxAudit) string {
 		fmt.Sprintf("%s  [GRADE %s · %d/100]", cBold("Antigravity Tracer — Turn-0 Context Tax Doctor"), audit.Grade, audit.HealthScore),
 		fmt.Sprintf("Workspace         : %s", audit.Workspace),
 		strings.Repeat("─", 76),
-		fmt.Sprintf("Est. Turn-0 Tax   : %s tokens (%.1f%% of 200K cliff headroom)", cBold(fmtCompactTokens(audit.EstimatedTurn0Tokens)), audit.CliffHeadroomConsumedPct),
+		fmt.Sprintf("Est. Turn-0 Tax   : %s tokens (%.1f%% of 200K context guide)", cBold(fmtCompactTokens(audit.EstimatedTurn0Tokens)), audit.CliffHeadroomConsumedPct),
 		fmt.Sprintf("Always-On Rules   : %s / %s budget (%d files)", fmtCompactTokens(audit.AlwaysOnRulesTokens), fmtCompactTokens(audit.RulesBudgetTokens), len(audit.Rules)),
 		fmt.Sprintf("Skills Catalog    : %s tokens (%d skills · %d bloated)", fmtCompactTokens(audit.SkillCatalogTokens), len(audit.Skills), audit.BloatedSkillCount),
 		fmt.Sprintf("MCP Schemas       : %s tokens (%d servers)", fmtCompactTokens(audit.MCPSchemaTokens), len(audit.MCPServers)),
-		fmt.Sprintf("30-Turn Pro Carry : %s warm · %s cold", fmtUSD(audit.Carry30TurnWarmProUSD), fmtUSD(audit.Carry30TurnColdProUSD)),
+		fmt.Sprintf("30-Turn Frontier  : %s warm · %s cold", fmtUSD(audit.Carry30TurnWarmProUSD), fmtUSD(audit.Carry30TurnColdProUSD)),
 	}
 	if len(audit.Remediations) > 0 {
 		lines = append(lines, strings.Repeat("─", 76), cBold("Prioritized Remediations:"))
 		for _, rem := range audit.Remediations[:minInt(6, len(audit.Remediations))] {
+			tokTag := "(on-demand)"
+			if rem.ReclaimableTurn0Tok > 0 {
+				tokTag = fmt.Sprintf("(-%s Turn-0 tok)", fmtCompactTokens(rem.ReclaimableTurn0Tok))
+			}
 			lines = append(lines,
-				fmt.Sprintf("  [%s] %s (~%s Turn-0 tok)", strings.ToUpper(rem.Severity), cBold(rem.Title), fmtCompactTokens(rem.ReclaimableTurn0Tok)),
+				fmt.Sprintf("  [%s] %s %s", strings.ToUpper(rem.Severity), cBold(rem.Title), tokTag),
 				cDim("      "+rem.Action),
 			)
 		}

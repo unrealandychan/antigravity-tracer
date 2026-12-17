@@ -2255,10 +2255,14 @@
 
     const items = [];
     mcpArr.forEach(function (m) {
+      const eagerCnt = Number(m.eagerToolCount) || 0;
+      const lazyCnt = m.lazyToolCount != null ? Number(m.lazyToolCount) : Math.max(0, (Number(m.toolCount) || 0) - eagerCnt);
+      const modeTag = eagerCnt > 0 ? eagerCnt + ' eager, ' + lazyCnt + ' lazy' : lazyCnt + ' lazy';
+      const tok = m.turn0EstTokens != null ? Number(m.turn0EstTokens) : Number(m.eagerEstTokens) || 0;
       items.push({
         kind: 'MCP',
-        name: (m.serverName || m.name || 'mcp') + ' (' + (m.toolCount || 0) + ' tools' + (m.largestToolName ? ', max: ' + m.largestToolName : '') + ')',
-        tokens: Number(m.eagerEstTokens) || 0,
+        name: (m.serverName || m.name || 'mcp') + ' (' + modeTag + (m.largestToolName ? ', max: ' + m.largestToolName : '') + ')',
+        tokens: tok,
       });
     });
     rulesArr.forEach(function (r) {
@@ -2448,15 +2452,16 @@
       if ((gov.recommendations || []).length > 0) {
         gov.recommendations.slice(0, 3).forEach(function (gr) {
           const title = gr.title || gr.headline || gr.summary || '';
-          const act = gr.action || gr.recommendation || gr.detail || '';
+          const act = gr.corporateAction || gr.action || gr.recommendation || gr.finding || gr.detail || '';
           if (!title) return;
           const dup = recs.some(function (x) { return x.title === title; });
           if (!dup) {
+            const savUsd = gr.estimatedSavingsUsd != null ? Number(gr.estimatedSavingsUsd) : Number(gr.potentialSavingsUsd || 0);
             recs.push({
-              sev: String(gr.severity || 'MEDIUM').toUpperCase(),
+              sev: String(gr.priority || gr.severity || 'MEDIUM').toUpperCase(),
               title: title,
               action: act,
-              impact: gr.potentialSavingsUsd > 0 ? fmtUSD(gr.potentialSavingsUsd) + ' potential' : '',
+              impact: savUsd > 0 ? fmtUSD(savUsd) + ' potential' : '',
             });
           }
         });

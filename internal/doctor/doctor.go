@@ -60,6 +60,14 @@ type pluginConfigEntry struct {
 	enabled  bool
 }
 
+type mcpServerConfigInfo struct {
+	pluginName     string
+	hasPlugin      bool
+	pluginEnabled  bool
+	serverDisabled bool
+	eagerTools     map[string]bool
+}
+
 type frontmatterDoc struct {
 	scalars map[string]string
 	lists   map[string][]string
@@ -212,6 +220,9 @@ func AuditContextTax(opts AuditOptions) models.ContextTaxAudit {
 	var skillCatalogTokens int64
 	var bloatedSkillCount int
 	var mcpSchemaTokens int64
+	var mcpWorstCaseSchemaTokens int64
+	mcpConfigMap := make(map[string]mcpServerConfigInfo)
+	disabledPlugins := make(map[string]bool)
 
 	addRuleFile := func(filePath, scope, kind string, forceAlwaysOn bool) (int64, bool) {
 		canon := canonicalPath(filePath)
@@ -447,6 +458,23 @@ func AuditContextTax(opts AuditOptions) models.ContextTaxAudit {
 			if cfgEntry, exists := pluginCfgMap[dirName]; exists && cfgEntry.hasEntry {
 				enabled = cfgEntry.enabled
 			}
+			if !enabled {
+				disabledPlugins[strings.ToLower(dirName)] = true
+				if manifestName != "" {
+					disabledPlugins[strings.ToLower(manifestName)] = true
+				}
+			}
+			plugMCPCfg := filepath.Join(plugDir, "mcp_config.json")
+			if !isRegularFile(plugMCPCfg) {
+				altMCP := filepath.Join(plugDir, ".gemini-plugin", "mcp_config.json")
+				if isRegularFile(altMCP) {
+					plugMCPCfg = altMCP
+				}
+			}
+			loadMCPConfigFile(plugMCPCfg, dirName, true, enabled, mcpConfigMap)
+			if manifestName != "" && !strings.EqualFold(manifestName, dirName) {
+				loadMCPConfigFile(plugMCPCfg, manifestName, true, enabled, mcpConfigMap)
+			}
 
 			nameMismatch := manifestName != "" && manifestName != dirName
 			ruleFiles := sortedMarkdownFiles(filepath.Join(plugDir, "rules"))
@@ -611,6 +639,14 @@ func AuditContextTax(opts AuditOptions) models.ContextTaxAudit {
 		}
 	}
 
+	if paths.geminiConfigDir != "" {
+		loadMCPConfigFile(filepath.Join(paths.geminiConfigDir, "mcp_config.json"), "", false, true, mcpConfigMap)
+	}
+	if paths.cwd != "" {
+		loadMCPConfigFile(filepath.Join(paths.cwd, ".agents", "mcp_config.json"), "", false, true, mcpConfigMap)
+		loadMCPConfigFile(filepath.Join(paths.cwd, "mcp_config.json"), "", false, true, mcpConfigMap)
+	}
+
 	if paths.appDataDir != "" {
 		seenMCPDirs := make(map[string]bool)
 		mcpRoot := filepath.Join(paths.appDataDir, "mcp")
@@ -622,15 +658,37 @@ func AuditContextTax(opts AuditOptions) models.ContextTaxAudit {
 			seenMCPDirs[canonSrv] = true
 
 			srvName := filepath.Base(srvDir)
+			lowSrv := strings.ToLower(srvName)
+			cfg, hasCfg := mcpConfigMap[lowSrv]
+			if hasCfg && (cfg.serverDisabled || (cfg.hasPlugin && !cfg.pluginEnabled)) {
+				continue
+			}
+			if !hasCfg {
+				skipDisabled := false
+				for disPlug := range disabledPlugins {
+					if strings.HasPrefix(lowSrv, disPlug+"_") {
+						skipDisabled = true
+						break
+					}
+				}
+				if skipDisabled {
+					continue
+				}
+			}
+
 			entries, err := os.ReadDir(srvDir)
 			if err != nil {
 				continue
 			}
 			var schemaBytes int64
+			var eagerSchemaBytes int64
 			var instrBytes int64
 			var toolCount int
+			var eagerToolCount int
 			var largestBytes int64
 			var largestName string
+			var largestEagerBytes int64
+			var largestEagerName string
 
 			for _, ent := range entries {
 				full := filepath.Join(srvDir, ent.Name())
@@ -646,53 +704,105 @@ func AuditContextTax(opts AuditOptions) models.ContextTaxAudit {
 					continue
 				}
 				sz := st.Size()
+				toolName := strings.TrimSuffix(ent.Name(), ".json")
 				toolCount++
 				schemaBytes += sz
 				if sz > largestBytes {
 					largestBytes = sz
-					largestName = strings.TrimSuffix(ent.Name(), ".json")
+					largestName = toolName
+				}
+				if hasCfg && cfg.eagerTools[strings.ToLower(toolName)] {
+					eagerToolCount++
+					eagerSchemaBytes += sz
+					if sz > largestEagerBytes {
+						largestEagerBytes = sz
+						largestEagerName = toolName
+					}
 				}
 			}
 			if toolCount == 0 && instrBytes == 0 {
 				continue
 			}
 
-			eagerTok := (schemaBytes + 3) / 4
-			lazyTok := int64(12 * toolCount)
-			carryUSD := warmCarry30ProUSD(eagerTok, proTier)
-			mcpSchemaTokens += eagerTok
+			lazyToolCount := toolCount - eagerToolCount
+			worstCaseEagerTok := (schemaBytes + 3) / 4
+			eagerTokActual := (eagerSchemaBytes + 3) / 4
+			instrTok := (instrBytes + 3) / 4
+			allLazyTok := int64(12 * toolCount)
+			turn0Tok := instrTok + eagerTokActual + int64(12*lazyToolCount)
+			carryUSD := warmCarry30ProUSD(turn0Tok, proTier)
+			mcpSchemaTokens += turn0Tok
+			mcpWorstCaseSchemaTokens += worstCaseEagerTok
 
 			mcpServers = append(mcpServers, models.MCPServerTaxItem{
 				ServerName:        srvName,
 				Path:              srvDir,
 				ToolCount:         toolCount,
+				EagerToolCount:    eagerToolCount,
+				LazyToolCount:     lazyToolCount,
 				SchemaBytes:       schemaBytes,
+				EagerSchemaBytes:  eagerSchemaBytes,
 				InstructionsBytes: instrBytes,
 				LargestToolName:   largestName,
 				LargestToolBytes:  largestBytes,
-				EagerEstTokens:    eagerTok,
-				LazyCatalogToks:   lazyTok,
+				EagerEstTokens:    worstCaseEagerTok,
+				LazyCatalogToks:   allLazyTok,
+				Turn0EstTokens:    turn0Tok,
 				Carry30TurnProUSD: carryUSD,
 			})
 
-			if schemaBytes > MCPHeavySchemaBytes || largestBytes > MCPLargeToolBytes || toolCount > MCPManyToolsThreshold {
-				reclaim := eagerTok - lazyTok
+			if eagerSchemaBytes > MCPHeavySchemaBytes || largestEagerBytes > MCPLargeToolBytes || eagerToolCount > MCPManyToolsThreshold {
+				reclaim := eagerTokActual - int64(12*eagerToolCount)
 				if reclaim < 0 {
 					reclaim = 0
 				}
 				sev := "MEDIUM"
-				if schemaBytes > 24_576 || toolCount >= 25 {
+				if eagerSchemaBytes > 24_576 || eagerToolCount >= 25 {
 					sev = "HIGH"
 				}
 				remediations = append(remediations, models.TaxRemediation{
 					ID:                  "tax-mcp-schema-" + sanitizeSlug(srvName),
 					Severity:            sev,
 					Layer:               "mcp",
-					Title:               fmt.Sprintf("MCP server %q exposes %d tool schema(s) (%s B · ~%s eager tokens)", srvName, toolCount, formatIntCommas(schemaBytes), formatIntCommas(eagerTok)),
-					Action:              fmt.Sprintf("Prefer lazy-loaded MCP tools or zero-schema MCP `resources/read` URIs on %q (largest schema `%s`: %s B) to reclaim up to %s Turn-0 tokens.", srvName, largestName, formatIntCommas(largestBytes), formatIntCommas(reclaim)),
+					Title:               fmt.Sprintf("MCP server %q eagerly loads %d tool schema(s) (%s B · ~%s Turn-0 tok)", srvName, eagerToolCount, formatIntCommas(eagerSchemaBytes), formatIntCommas(eagerTokActual)),
+					Action:              fmt.Sprintf("Remove `\"eager\": true` in `mcp_config.json` on %q (largest eager schema `%s`: %s B) or use zero-schema MCP `resources/read` URIs to reclaim up to %s Turn-0 tokens.", srvName, largestEagerName, formatIntCommas(largestEagerBytes), formatIntCommas(reclaim)),
 					TargetURI:           "customization://mcp/" + srvName,
 					TargetPath:          srvDir,
 					ReclaimableTurn0Tok: reclaim,
+				})
+			} else if instrBytes > 4_096 {
+				reclaim := instrTok - 512
+				if reclaim < 0 {
+					reclaim = 0
+				}
+				sev := "MEDIUM"
+				if instrBytes > 16_384 {
+					sev = "HIGH"
+				}
+				remediations = append(remediations, models.TaxRemediation{
+					ID:                  "tax-mcp-instructions-" + sanitizeSlug(srvName),
+					Severity:            sev,
+					Layer:               "mcp",
+					Title:               fmt.Sprintf("MCP server %q injects %s B `instructions.md` (~%s Turn-0 tok)", srvName, formatIntCommas(instrBytes), formatIntCommas(instrTok)),
+					Action:              fmt.Sprintf("Trim `%s/instructions.md` to concise usage rules so Turn-0 prompts stay lean.", srvName),
+					TargetURI:           "customization://mcp/" + srvName,
+					TargetPath:          srvDir,
+					ReclaimableTurn0Tok: reclaim,
+				})
+			} else if eagerToolCount == 0 && toolCount >= 30 && turn0Tok >= 600 {
+				targetURI := "customization://mcp/" + srvName
+				if hasCfg && cfg.hasPlugin && cfg.pluginName != "" {
+					targetURI = "customization://" + cfg.pluginName
+				}
+				remediations = append(remediations, models.TaxRemediation{
+					ID:                  "tax-mcp-lazy-catalog-" + sanitizeSlug(srvName),
+					Severity:            "LOW",
+					Layer:               "mcp",
+					Title:               fmt.Sprintf("Lazy MCP server %q registers %d tools (~%s Turn-0 catalog tok; %s B schemas on-demand)", srvName, toolCount, formatIntCommas(turn0Tok), formatIntCommas(schemaBytes)),
+					Action:              fmt.Sprintf("Tools on %q are already lazy-loaded (full schemas load only when invoked). Disable unused plugins via `%s` if you want to remove the ~%s-token tool catalog.", srvName, targetURI, formatIntCommas(turn0Tok)),
+					TargetURI:           targetURI,
+					TargetPath:          srvDir,
+					ReclaimableTurn0Tok: 0,
 				})
 			}
 		}
@@ -757,6 +867,7 @@ func AuditContextTax(opts AuditOptions) models.ContextTaxAudit {
 		SkillCatalogTokens:       skillCatalogTokens,
 		BloatedSkillCount:        bloatedSkillCount,
 		MCPSchemaTokens:          mcpSchemaTokens,
+		MCPWorstCaseSchemaTokens: mcpWorstCaseSchemaTokens,
 		EstimatedTurn0Tokens:     estTurn0,
 		CliffHeadroomConsumedPct: cliffPct,
 		Turn1UncachedProUSD:      turn1Pro,
@@ -777,16 +888,35 @@ func computeTaxHealthScore(estTurn0 int64, remediations []models.TaxRemediation)
 		}
 		score -= pen
 	}
+	lowTurn0Pen := 0
+	onDemandPen := 0
 	for _, r := range remediations {
-		switch r.Severity {
+		sev := strings.ToUpper(r.Severity)
+		if r.ReclaimableTurn0Tok == 0 {
+			switch sev {
+			case "HIGH":
+				onDemandPen += 2
+			case "MEDIUM", "LOW":
+				onDemandPen += 1
+			}
+			continue
+		}
+		switch sev {
 		case "HIGH":
 			score -= 12
 		case "MEDIUM":
 			score -= 5
 		case "LOW":
-			score -= 2
+			lowTurn0Pen += 1
 		}
 	}
+	if lowTurn0Pen > 6 {
+		lowTurn0Pen = 6
+	}
+	if onDemandPen > 12 {
+		onDemandPen = 12
+	}
+	score -= lowTurn0Pen + onDemandPen
 	if score < 0 {
 		score = 0
 	}
@@ -853,22 +983,25 @@ func FormatAuditCLI(audit models.ContextTaxAudit, useColor bool) string {
 		}
 	}
 	totalMCPTools := 0
+	eagerMCPTools := 0
 	for _, m := range audit.MCPServers {
 		totalMCPTools += m.ToolCount
+		eagerMCPTools += m.EagerToolCount
 	}
+	lazyMCPTools := totalMCPTools - eagerMCPTools
 
 	lines := []string{
 		fmt.Sprintf("%s  [Hygiene Grade: %s]", cBold("Antigravity Tracer — Turn-0 Context Tax Audit"), gradeBadge),
 		strings.Repeat("─", 78),
 		fmt.Sprintf("Workspace                 : %s", ws),
-		fmt.Sprintf("Estimated Turn-0 Overhead : %s tokens (%.2f%% of 200K Pro cliff headroom)", cCyan(formatIntCommas(audit.EstimatedTurn0Tokens)), audit.CliffHeadroomConsumedPct),
-		fmt.Sprintf("30-Turn Pro Carry Cost    : Turn 1 $%.4f · Warm 30t %s · Cold 30t %s", audit.Turn1UncachedProUSD, cCyan(fmt.Sprintf("$%.4f", audit.Carry30TurnWarmProUSD)), cAmber(fmt.Sprintf("$%.4f", audit.Carry30TurnColdProUSD))),
+		fmt.Sprintf("Estimated Turn-0 Overhead : %s tokens (%.2f%% of 200K context guide)", cCyan(formatIntCommas(audit.EstimatedTurn0Tokens)), audit.CliffHeadroomConsumedPct),
+		fmt.Sprintf("30-Turn Frontier Carry    : Turn 1 $%.4f · Warm 30t %s · Cold 30t %s", audit.Turn1UncachedProUSD, cCyan(fmt.Sprintf("$%.4f", audit.Carry30TurnWarmProUSD)), cAmber(fmt.Sprintf("$%.4f", audit.Carry30TurnColdProUSD))),
 		strings.Repeat("─", 78),
 		cBold("Layer Breakdown"),
 		fmt.Sprintf("  1. Rules       : %d file(s) · Always-on %s", len(audit.Rules), rulesStatus),
 		fmt.Sprintf("  2. Plugins     : %d active, %d disabled", activePlugins, disabledPlugins),
 		fmt.Sprintf("  3. Skills      : %d active skill(s) (%d bloated >5 KB) · Catalog %s tok", len(audit.Skills), audit.BloatedSkillCount, formatIntCommas(audit.SkillCatalogTokens)),
-		fmt.Sprintf("  4. MCP Schemas : %d server(s), %d tool(s) · Eager worst-case %s tok", len(audit.MCPServers), totalMCPTools, formatIntCommas(audit.MCPSchemaTokens)),
+		fmt.Sprintf("  4. MCP Schemas : %d server(s), %d tool(s) (%d eager, %d lazy) · Turn-0 %s tok", len(audit.MCPServers), totalMCPTools, eagerMCPTools, lazyMCPTools, formatIntCommas(audit.MCPSchemaTokens)),
 	}
 
 	if len(audit.Remediations) == 0 {
@@ -1195,148 +1328,229 @@ func isRegularFile(p string) bool {
 	return err == nil && st.Mode().IsRegular()
 }
 
+func loadMCPConfigFile(path, pluginName string, hasPlugin, pluginEnabled bool, out map[string]mcpServerConfigInfo) {
+	if path == "" || !isRegularFile(path) {
+		return
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var doc struct {
+		MCPServers map[string]struct {
+			Disabled bool `json:"disabled"`
+			Tools    map[string]struct {
+				Eager bool `json:"eager"`
+			} `json:"tools"`
+		} `json:"mcpServers"`
+	}
+	if json.Unmarshal(raw, &doc) != nil {
+		return
+	}
+	for srvKey, srvVal := range doc.MCPServers {
+		eager := make(map[string]bool)
+		for tName, tCfg := range srvVal.Tools {
+			if tCfg.Eager {
+				eager[strings.ToLower(strings.TrimSpace(tName))] = true
+			}
+		}
+		info := mcpServerConfigInfo{
+			pluginName:     pluginName,
+			hasPlugin:      hasPlugin,
+			pluginEnabled:  pluginEnabled,
+			serverDisabled: srvVal.Disabled,
+			eagerTools:     eager,
+		}
+		key := strings.ToLower(strings.TrimSpace(srvKey))
+		if hasPlugin && pluginName != "" {
+			key = strings.ToLower(strings.TrimSpace(pluginName) + "_" + strings.TrimSpace(srvKey))
+		}
+		if key != "" {
+			out[key] = info
+		}
+	}
+}
+
 // BuildDemoContextTaxAudit returns a synthetic Turn-0 audit without inspecting host ~/.gemini files.
 func BuildDemoContextTaxAudit() models.ContextTaxAudit {
+	proTier := pricing.FrontierCounterfactualTier(pricing.DefaultTiers())
+	rules := []models.RuleFileTax{
+		{
+			Path:              "/workspace/order-router/AGENTS.md",
+			DisplayPath:       "AGENTS.md",
+			Scope:             "workspace",
+			Kind:              "always_on",
+			Trigger:           "always_on",
+			RawBytes:          11200,
+			EffectiveBytes:    11200,
+			EstimatedTokens:   2800,
+			Carry30TurnProUSD: warmCarry30ProUSD(2800, proTier),
+		},
+		{
+			Path:              "/workspace/order-router/.agents/rules/testing.md",
+			DisplayPath:       ".agents/rules/testing.md",
+			Scope:             "workspace",
+			Kind:              "always_on",
+			Trigger:           "always_on",
+			RawBytes:          6400,
+			EffectiveBytes:    6400,
+			EstimatedTokens:   1600,
+			Carry30TurnProUSD: warmCarry30ProUSD(1600, proTier),
+		},
+	}
+	skills := []models.SkillTaxItem{
+		{
+			Name:                "deep-audit",
+			Scope:               "plugin:code-review-kit",
+			PluginName:          "code-review-kit",
+			Path:                "~/.gemini/config/plugins/code-review-kit/skills/deep-audit/SKILL.md",
+			DescriptionBytes:    420,
+			EntryBytes:          14800,
+			CatalogTokens:       105,
+			OnDemandTokens:      3700,
+			IsBloated:           true,
+			ExceedsValidatorMax: true,
+			Carry30TurnProUSD:   warmCarry30ProUSD(105, proTier),
+		},
+		{
+			Name:              "tracer",
+			Scope:             "plugin:antigravity-tracer",
+			PluginName:        "antigravity-tracer",
+			Path:              "~/.gemini/config/plugins/antigravity-tracer/skills/tracer/SKILL.md",
+			DescriptionBytes:  240,
+			EntryBytes:        1920,
+			CatalogTokens:     60,
+			OnDemandTokens:    480,
+			IsBloated:         false,
+			Carry30TurnProUSD: warmCarry30ProUSD(60, proTier),
+		},
+	}
+	plugins := []models.PluginTaxItem{
+		{
+			Name:              "antigravity-tracer",
+			ManifestName:      "antigravity-tracer",
+			Version:           meta.ReadDiskVersion(),
+			Scope:             "local",
+			Path:              "~/.gemini/config/plugins/antigravity-tracer",
+			Enabled:           true,
+			SkillCount:        1,
+			AgentCount:        1,
+			HookCount:         5,
+			SidecarCount:      1,
+			CatalogBytes:      246,
+			EstimatedTokens:   60,
+			Carry30TurnProUSD: warmCarry30ProUSD(60, proTier),
+		},
+		{
+			Name:              "code-review-kit",
+			ManifestName:      "code-review-kit",
+			Version:           "1.2.0",
+			Scope:             "local",
+			Path:              "~/.gemini/config/plugins/code-review-kit",
+			Enabled:           true,
+			SkillCount:        1,
+			BloatedSkills:     []string{"deep-audit"},
+			OversizedStrict:   []string{"deep-audit"},
+			CatalogBytes:      430,
+			EstimatedTokens:   105,
+			Carry30TurnProUSD: warmCarry30ProUSD(105, proTier),
+		},
+	}
+	mcpServers := []models.MCPServerTaxItem{
+		{
+			ServerName:        "docs",
+			Path:              "/workspace/order-router/mcp_config.json",
+			ToolCount:         6,
+			EagerToolCount:    1,
+			LazyToolCount:     5,
+			SchemaBytes:       9600,
+			EagerSchemaBytes:  2400,
+			LargestToolName:   "search_api_docs",
+			LargestToolBytes:  2400,
+			EagerEstTokens:    2400,
+			LazyCatalogToks:   72,
+			Turn0EstTokens:    660,
+			Carry30TurnProUSD: warmCarry30ProUSD(660, proTier),
+		},
+		{
+			ServerName:        "tracer",
+			Path:              "~/.gemini/config/plugins/antigravity-tracer/mcp_config.json",
+			ToolCount:         7,
+			EagerToolCount:    0,
+			LazyToolCount:     7,
+			SchemaBytes:       7200,
+			EagerSchemaBytes:  0,
+			LargestToolName:   "get_session_pulse",
+			LargestToolBytes:  1450,
+			EagerEstTokens:    1800,
+			LazyCatalogToks:   84,
+			Turn0EstTokens:    84,
+			Carry30TurnProUSD: warmCarry30ProUSD(84, proTier),
+		},
+	}
+
+	var alwaysOnRulesTok, skillCatTok, mcpTurn0Tok, mcpWorstTok int64
+	for _, r := range rules {
+		alwaysOnRulesTok += r.EstimatedTokens
+	}
+	for _, s := range skills {
+		skillCatTok += s.CatalogTokens
+	}
+	for _, m := range mcpServers {
+		mcpTurn0Tok += m.Turn0EstTokens
+		mcpWorstTok += m.EagerEstTokens
+	}
+	estTurn0 := alwaysOnRulesTok + skillCatTok + mcpTurn0Tok
+	cliffPct := pricing.Round2((float64(estTurn0) / float64(CliffThresholdTokens)) * 100.0)
+	tokM := float64(estTurn0) / 1_000_000.0
+	turn1Pro := pricing.RoundUSD(tokM * proTier.InputPer1M)
+	warm30Pro := pricing.RoundUSD(turn1Pro + 29.0*tokM*proTier.CacheReadPer1M)
+	cold30Pro := pricing.RoundUSD(30.0 * tokM * proTier.InputPer1M)
+
+	remediations := []models.TaxRemediation{
+		{
+			ID:                  "demo-skill-split",
+			Severity:            "HIGH",
+			Layer:               "skills",
+			Title:               "Skill \"deep-audit\" (14,800 B) exceeds strict 12 KB validator cap",
+			Action:              "Move extended checklists from `deep-audit/SKILL.md` into `deep-audit/references/*.md` so only a lean entrypoint loads on demand.",
+			ReclaimableTurn0Tok: 0,
+			Savings30TurnProUSD: 0,
+		},
+		{
+			ID:                  "demo-rule-glob",
+			Severity:            "LOW",
+			Layer:               "rules",
+			Title:               "Scope testing.md rule with glob trigger",
+			Action:              "Add a glob frontmatter trigger (e.g. `**/*_test.go`) so testing rules only inject when editing test files.",
+			ReclaimableTurn0Tok: 1600,
+			Savings30TurnProUSD: warmCarry30ProUSD(1600, proTier),
+		},
+	}
+	score, grade := computeTaxHealthScore(estTurn0, remediations)
+
 	return models.ContextTaxAudit{
-		GeneratedAt: time.Now().UTC().Format(time.RFC3339Nano),
-		Workspace:   "/workspace/order-router",
-		Rules: []models.RuleFileTax{
-			{
-				Path:              "/workspace/order-router/AGENTS.md",
-				DisplayPath:       "AGENTS.md",
-				Scope:             "workspace",
-				Kind:              "always_on",
-				Trigger:           "always_on",
-				RawBytes:          11200,
-				EffectiveBytes:    11200,
-				EstimatedTokens:   2800,
-				Carry30TurnProUSD: 0.0289,
-			},
-			{
-				Path:              "/workspace/order-router/.agents/rules/testing.md",
-				DisplayPath:       ".agents/rules/testing.md",
-				Scope:             "workspace",
-				Kind:              "always_on",
-				Trigger:           "always_on",
-				RawBytes:          6400,
-				EffectiveBytes:    6400,
-				EstimatedTokens:   1600,
-				Carry30TurnProUSD: 0.0165,
-			},
-		},
-		Plugins: []models.PluginTaxItem{
-			{
-				Name:              "antigravity-tracer",
-				ManifestName:      "antigravity-tracer",
-				Version:           meta.ReadDiskVersion(),
-				Scope:             "local",
-				Path:              "~/.gemini/config/plugins/antigravity-tracer",
-				Enabled:           true,
-				SkillCount:        1,
-				AgentCount:        1,
-				HookCount:         5,
-				SidecarCount:      1,
-				CatalogBytes:      1920,
-				EstimatedTokens:   480,
-				Carry30TurnProUSD: 0.0050,
-			},
-			{
-				Name:              "code-review-kit",
-				ManifestName:      "code-review-kit",
-				Version:           "1.2.0",
-				Scope:             "local",
-				Path:              "~/.gemini/config/plugins/code-review-kit",
-				Enabled:           true,
-				SkillCount:        2,
-				BloatedSkills:     []string{"deep-audit"},
-				CatalogBytes:      4800,
-				EstimatedTokens:   1200,
-				Carry30TurnProUSD: 0.0124,
-			},
-		},
-		Skills: []models.SkillTaxItem{
-			{
-				Name:              "deep-audit",
-				Scope:             "plugin:code-review-kit",
-				PluginName:        "code-review-kit",
-				Path:              "~/.gemini/config/plugins/code-review-kit/skills/deep-audit/SKILL.md",
-				DescriptionBytes:  420,
-				EntryBytes:        14800,
-				CatalogTokens:     105,
-				OnDemandTokens:    3700,
-				IsBloated:         true,
-				Carry30TurnProUSD: 0.0382,
-			},
-			{
-				Name:              "tracer",
-				Scope:             "plugin:antigravity-tracer",
-				PluginName:        "antigravity-tracer",
-				Path:              "~/.gemini/config/plugins/antigravity-tracer/skills/tracer/SKILL.md",
-				DescriptionBytes:  240,
-				EntryBytes:        1920,
-				CatalogTokens:     60,
-				OnDemandTokens:    480,
-				IsBloated:         false,
-				Carry30TurnProUSD: 0.0050,
-			},
-		},
-		MCPServers: []models.MCPServerTaxItem{
-			{
-				ServerName:        "docs",
-				Path:              "/workspace/order-router/mcp_config.json",
-				ToolCount:         6,
-				SchemaBytes:       9600,
-				LargestToolName:   "search_api_docs",
-				LargestToolBytes:  2400,
-				EagerEstTokens:    2400,
-				LazyCatalogToks:   420,
-				Carry30TurnProUSD: 0.0248,
-			},
-			{
-				ServerName:        "tracer",
-				Path:              "~/.gemini/config/plugins/antigravity-tracer/mcp_config.json",
-				ToolCount:         7,
-				SchemaBytes:       7200,
-				LargestToolName:   "get_session_pulse",
-				LargestToolBytes:  1450,
-				EagerEstTokens:    1800,
-				LazyCatalogToks:   380,
-				Carry30TurnProUSD: 0.0186,
-			},
-		},
-		AlwaysOnRulesTokens:      4400,
+		GeneratedAt:              time.Now().UTC().Format(time.RFC3339Nano),
+		Workspace:                "/workspace/order-router",
+		Rules:                    rules,
+		Plugins:                  plugins,
+		Skills:                   skills,
+		MCPServers:               mcpServers,
+		AlwaysOnRulesTokens:      alwaysOnRulesTok,
 		RulesBudgetTokens:        DefaultRulesBudgetTokens,
-		RulesOverBudget:          false,
-		SkillCatalogTokens:       1680,
+		RulesOverBudget:          alwaysOnRulesTok > DefaultRulesBudgetTokens,
+		SkillCatalogTokens:       skillCatTok,
 		BloatedSkillCount:        1,
-		MCPSchemaTokens:          4200,
-		EstimatedTurn0Tokens:     10280,
-		CliffHeadroomConsumedPct: 5.1,
-		Turn1UncachedProUSD:      0.0129,
-		Carry30TurnWarmProUSD:    0.1060,
-		Carry30TurnColdProUSD:    0.3855,
-		HealthScore:              88,
-		Grade:                    "A",
-		Remediations: []models.TaxRemediation{
-			{
-				ID:                  "demo-skill-split",
-				Severity:            "medium",
-				Layer:               "skills",
-				Title:               "Split oversized SKILL.md (deep-audit) into progressive references",
-				Action:              "Move extended checklists from SKILL.md into references/*.md so only a concise entrypoint loads on Turn 1.",
-				ReclaimableTurn0Tok: 2100,
-				Savings30TurnProUSD: 0.0217,
-			},
-			{
-				ID:                  "demo-rule-glob",
-				Severity:            "low",
-				Layer:               "rules",
-				Title:               "Scope testing.md rule with glob trigger",
-				Action:              "Add a glob frontmatter trigger (e.g. **/*_test.go) so testing rules only inject when editing test files.",
-				ReclaimableTurn0Tok: 1600,
-				Savings30TurnProUSD: 0.0165,
-			},
-		},
+		MCPSchemaTokens:          mcpTurn0Tok,
+		MCPWorstCaseSchemaTokens: mcpWorstTok,
+		EstimatedTurn0Tokens:     estTurn0,
+		CliffHeadroomConsumedPct: cliffPct,
+		Turn1UncachedProUSD:      turn1Pro,
+		Carry30TurnWarmProUSD:    warm30Pro,
+		Carry30TurnColdProUSD:    cold30Pro,
+		HealthScore:              score,
+		Grade:                    grade,
+		Remediations:             remediations,
 	}
 }
 

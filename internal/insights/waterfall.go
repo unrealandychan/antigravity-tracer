@@ -14,9 +14,9 @@ import (
 
 var AllowedControlSurfacesAllowlist = []string{
 	"/compact",
-	"/pulse-doctor",
-	"/pulse-pr",
-	"/pulse-digest",
+	"/tracer",
+	"/tracer-analyze",
+	"/tracer-pricing",
 	".agents/plugins.json",
 	".agents/agents/*.md",
 	"SKILL.md",
@@ -362,7 +362,7 @@ func runCounterfactualWaterfall(in GovernanceInput, scope string, warmHit float6
 				},
 				AllowedControlSurfaces: []string{"read_file StartLine/EndLine", "AGENTS.md", ".agents/plugins.json"},
 				QualityBoundary:        "Read exact symbol line ranges rather than skipping necessary code inspection so implementation context remains complete.",
-				VerificationCheck:      "Check `DuplicateReadCount == 0` and `TruncatedCount == 0` via `pulse status` or `get_session_pulse` on subsequent sessions.",
+				VerificationCheck:      "Check `DuplicateReadCount == 0` and `TruncatedCount == 0` via `tracer status` or `get_session_pulse` on subsequent sessions.",
 			},
 		})
 	} else if errRate >= 8.0 {
@@ -512,8 +512,8 @@ func runCounterfactualWaterfall(in GovernanceInput, scope string, warmHit float6
 			Priority:            prio,
 			Category:            "Long-Context Rate Cliff Policy",
 			Title:               fmt.Sprintf("Compact before the 200K surcharge cliff (%d surcharge turn(s))", surchargeTurns),
-			Finding:             fmt.Sprintf("%d Pro/Balanced generation(s) crossed 200K prompt tokens where long-context tier pricing jumps 2x, adding $%.4f in surcharge spend.", surchargeTurns, cliffSavings),
-			CorporateAction:     "Run `/compact` proactively around 150K to 160K context tokens on Pro and Balanced sessions, and delegate bulk file searches to subagents configured in `.agents/agents/*.md`.",
+			Finding:             fmt.Sprintf("%d Gemini 3.1/2.5 Pro generation(s) crossed 200K prompt tokens where long-context tier pricing jumps 1.5x-2x, adding $%.4f in surcharge spend.", surchargeTurns, cliffSavings),
+			CorporateAction:     "Run `/compact` proactively around 150K to 160K context tokens on Gemini 3.1/2.5 Pro sessions (Gemini 4 & 3.x Flash are flat-priced to 1M), and delegate bulk file searches to subagents configured in `.agents/agents/*.md`.",
 			EstimatedSavingsUSD: cliffSavings,
 			EstimatedSavingsPct: pctOfSpend(cliffSavings, totalSpend),
 			Evidence: &models.RecommendationEvidence{
@@ -530,7 +530,7 @@ func runCounterfactualWaterfall(in GovernanceInput, scope string, warmHit float6
 				},
 				AllowedControlSurfaces: []string{"/compact", ".agents/agents/*.md", "read_file StartLine/EndLine"},
 				QualityBoundary:        "Checkpoint completed subtasks with `/compact` before 160K tokens rather than truncating active architecture or security context mid-edit.",
-				VerificationCheck:      "Verify `SurchargeLongContextGenerations == 0` and `ActiveContextTokens < 180000` via `pulse status`.",
+				VerificationCheck:      "Verify `SurchargeLongContextGenerations == 0` and `ActiveContextTokens < 180000` via `tracer status`.",
 			},
 		})
 	}
@@ -589,7 +589,7 @@ func runCounterfactualWaterfall(in GovernanceInput, scope string, warmHit float6
 		}
 		causeAdvice := map[string]string{
 			"model_switch":    "Keep one primary model per parent thread instead of switching models mid-session; delegate read-only subagent passes via `.agents/agents/*.md` (`Model: flash`) so the parent KV prefix stays warm.",
-			"ttl_expiry":      "Long idle pauses expired ephemeral KV caches; run `/compact` before resuming stale threads (>30m idle) so re-hydration processes a compact summary instead of re-billing the full raw prefix.",
+			"ttl_expiry":      "Long idle pauses expired ephemeral KV caches; run `/compact` before resuming stale threads (>5m idle) so re-hydration processes a compact summary instead of re-billing the full raw prefix.",
 			"prefix_mutation": "Mid-session changes to enabled plugins, MCP servers, or dynamic `always_on` rules mutated the system prompt prefix; pin workspace customizations via `.agents/plugins.json` and `AGENTS.md`.",
 		}[topCause]
 
@@ -622,7 +622,7 @@ func runCounterfactualWaterfall(in GovernanceInput, scope string, warmHit float6
 				},
 				AllowedControlSurfaces: []string{".agents/plugins.json", ".agents/agents/*.md", "/compact", "AGENTS.md"},
 				QualityBoundary:        "Delegate auxiliary tasks to subagents instead of toggling parent models mid-thread so frontier reasoning retains a warm KV prefix.",
-				VerificationCheck:      "Confirm `WarmCacheHitPct >= 80%` and `ColdMissCount == 0` via `pulse status` or `get_session_pulse`.",
+				VerificationCheck:      "Confirm `WarmCacheHitPct >= 80%` and `ColdMissCount == 0` via `tracer status` or `get_session_pulse`.",
 			},
 		})
 	}
@@ -665,7 +665,7 @@ func runCounterfactualWaterfall(in GovernanceInput, scope string, warmHit float6
 			Priority:            prio,
 			Category:            "Model Tier Routing Policy",
 			Title:               "Delegate read-only exploration loops to Gemini Flash while keeping Pro for complex work",
-			Finding:             fmt.Sprintf("%d verified read-only inspection generation(s) ran on higher-cost Pro/Balanced tiers, representing $%.4f in quality-bounded routing savings.", readOnlyProTurnCount, routingSavings),
+			Finding:             fmt.Sprintf("%d verified read-only inspection generation(s) ran on higher-cost Frontier/Pro tiers, representing $%.4f in quality-bounded routing savings.", readOnlyProTurnCount, routingSavings),
 			CorporateAction:     "Configure read-only search and repository exploration agents with `Model: flash` in `.agents/agents/*.md`, while keeping architecture design, security review, and multi-file code edits on Pro.",
 			EstimatedSavingsUSD: routingSavings,
 			EstimatedSavingsPct: pctOfSpend(routingSavings, totalSpend),
@@ -682,7 +682,7 @@ func runCounterfactualWaterfall(in GovernanceInput, scope string, warmHit float6
 				},
 				AllowedControlSurfaces: []string{".agents/agents/*.md", "AGENTS.md"},
 				QualityBoundary:        "Keep architecture, security-sensitive logic, multi-file debugging, and code-writing turns on Pro/frontier tiers; route only read-only file and search exploration to Flash.",
-				VerificationCheck:      "Compare normalized `Iso-Model $/Turn` and `ParentCostUSD` via `pulse compare` after routing read-only exploration to Flash.",
+				VerificationCheck:      "Compare normalized `Iso-Model $/Turn` and `ParentCostUSD` via `tracer compare` after routing read-only exploration to Flash.",
 			},
 		})
 	}

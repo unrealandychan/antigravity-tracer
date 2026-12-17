@@ -1149,3 +1149,311 @@ func TestContextCleaningBloatGuardAndColdCacheCompactCoach(t *testing.T) {
 		t.Fatalf("unexpected cliff warning message: %q", msg)
 	}
 }
+
+func TestRecommendationValidityInvariants(t *testing.T) {
+	pCfg := pricing.LoadConfig(t.TempDir())
+
+	// 1. Control-surface allowlist & rubric brand/flag accuracy (zero stale pulse leaks).
+	for _, surf := range insights.AllowedControlSurfacesAllowlist {
+		if strings.Contains(strings.ToLower(surf), "pulse") {
+			t.Fatalf("stale pulse control surface leaked in allowlist: %q", surf)
+		}
+	}
+	for _, slash := range []string{"/tracer", "/tracer-analyze", "/tracer-pricing", "/compact"} {
+		if !insights.IsAllowedSlashCommand(slash) {
+			t.Fatalf("expected Tracer slash command %q to be allowed", slash)
+		}
+	}
+	for _, disallowed := range []string{"/pulse-doctor", "/pulse-pr", "/tracer-doctor", "/tracer-pr"} {
+		if insights.IsAllowedSlashCommand(disallowed) {
+			t.Fatalf("nonexistent slash command %q must not be allowed in Tracer", disallowed)
+		}
+	}
+	for _, flag := range []string{"--enable-bloat-guard", "--disable-bloat-guard", "--large-file-kb", "--tier", "--input", "--cache", "--output", "--currency", "--from-file"} {
+		if !insights.IsAllowedCLIFlag(flag) {
+			t.Fatalf("real Tracer CLI flag %q must be allowed in rubric", flag)
+		}
+	}
+
+	// 2. Full 4-stage waterfall check: math non-overlap, zero stale pulse strings, Gemini 4.0 & 5m TTL accuracy.
+	warm55 := 55.0
+	ttlCause := "ttl_expiry"
+	allStagesGov := insights.BuildGovernanceReport(insights.GovernanceInput{
+		Scope: "session",
+		Summary: models.Summary{
+			Generations:         5,
+			ActualCostUSD:       1.50,
+			SubagentCostUSD:     0.65,
+			PeakContextTokens:   230_000,
+			WarmCacheHitRate:    &warm55,
+			OverallCacheHitRate: 52.0,
+			ToolCallCount:       20,
+			ToolErrorCount:      3,
+			PricingConfidence:   "exact",
+		},
+		CacheInsights: models.CacheInsights{
+			WarmCacheHitRate:                &warm55,
+			ColdMissCount:                   2,
+			ColdMissByCause:                 map[string]int{"ttl_expiry": 2},
+			LongContextGenerations:          1,
+			SurchargeLongContextGenerations: 1,
+			SurchargeExtraCostUSD:           0.22,
+		},
+		SkillInsights: models.SkillInsights{
+			Skills: []models.SkillUsage{
+				{SkillName: "heavy-skill", IsBloated: true, EntryBytes: 18_000, CarryCostUSD: 0.05},
+			},
+		},
+		ToolInsights: models.ToolInsights{
+			ErrorRatePct:            15.0,
+			TruncatedCount:          2,
+			TruncatedExcessCarryUSD: 0.04,
+		},
+		WasteLedger: models.WasteLedger{
+			DuplicateReadCount:   3,
+			DuplicateReadCostUSD: 0.03,
+			ColdMissCount:        2,
+			ColdMissExtraCostUSD: 0.18,
+		},
+		Turns: []models.Turn{
+			{GenerationIndex: 1, ModelName: "gemini-3-pro", ModelTier: "gemini-3-pro", PricingConfidence: "exact", IsLongContext: true, HasLongContextSurcharge: true, InputTokens: 30_000, CacheReadTokens: 200_000, OutputTokens: 1_500, PromptTokens: 230_000, ActualCostUSD: 0.40},
+			{GenerationIndex: 2, ModelName: "gemini-4-neon-high", ModelTier: "gemini-4-neon", PricingConfidence: "exact", IsReadOnlyExploration: true, InputTokens: 10_000, CacheReadTokens: 80_000, OutputTokens: 1_000, PromptTokens: 90_000, ActualCostUSD: 0.12},
+			{GenerationIndex: 3, ModelName: "gemini-4-neon-high", ModelTier: "gemini-4-neon", PricingConfidence: "exact", Anomaly: &ttlCause, InputTokens: 80_000, CacheReadTokens: 10_000, OutputTokens: 1_000, PromptTokens: 90_000, ActualCostUSD: 0.28},
+		},
+		SubagentNodes: []models.SubagentNode{
+			{ConversationID: "sub-1", ActiveModel: "gemini-4-neon-high", PricingConfidence: "exact", IsReadOnly: true, OwnCostUSD: 0.65, OwnReadOnlyFlashPotentialUSD: 0.42},
+		},
+		SubagentCount: 1,
+		PricingConfig: &pCfg,
+	})
+
+	sumSavings := 0.0
+	var sawCliff, sawTTL, sawRouting bool
+	for _, r := range allStagesGov.Recommendations {
+		if math.IsNaN(r.EstimatedSavingsUSD) || r.EstimatedSavingsUSD < 0 {
+			t.Fatalf("invalid negative/NaN savings on %s: %v", r.ID, r.EstimatedSavingsUSD)
+		}
+		if r.Kind == "reliability" && r.EstimatedSavingsUSD != 0 {
+			t.Fatalf("reliability rec %s must have $0 savings, got %v", r.ID, r.EstimatedSavingsUSD)
+		}
+		if r.Kind == "cost_savings" {
+			sumSavings += r.EstimatedSavingsUSD
+		}
+		texts := []string{r.Title, r.Finding, r.CorporateAction}
+		if r.Evidence != nil {
+			texts = append(texts, r.Evidence.VerificationCheck, r.Evidence.QualityBoundary)
+			texts = append(texts, r.Evidence.AllowedControlSurfaces...)
+		}
+		for _, txt := range texts {
+			low := strings.ToLower(txt)
+			for _, bad := range []string{"pulse status", "pulse compare", "/pulse-", "pulse://"} {
+				if strings.Contains(low, bad) {
+					t.Fatalf("stale pulse reference %q leaked in rec %s: %q", bad, r.ID, txt)
+				}
+			}
+		}
+		if r.ID == "gov-context-cliff" {
+			sawCliff = true
+			if strings.Contains(r.Finding, "Pro/Balanced") || strings.Contains(r.CorporateAction, "Pro and Balanced") {
+				t.Fatalf("gov-context-cliff must not claim Balanced pays >200K surcharge: %q | %q", r.Finding, r.CorporateAction)
+			}
+		}
+		if r.ID == "gov-prefix-cache" {
+			sawTTL = true
+			if strings.Contains(r.CorporateAction, ">30m idle") || !strings.Contains(r.CorporateAction, ">5m idle") {
+				t.Fatalf("gov-prefix-cache TTL advice must say >5m idle, got: %q", r.CorporateAction)
+			}
+		}
+		if r.ID == "gov-model-routing" {
+			sawRouting = true
+		}
+	}
+	if !sawCliff || !sawTTL || !sawRouting {
+		t.Fatalf("expected cliff=%v ttl=%v routing=%v recommendations to fire", sawCliff, sawTTL, sawRouting)
+	}
+	if math.Abs(pricing.RoundUSD(sumSavings)-allStagesGov.TotalOptimizationPotentialUSD) > 1e-5 {
+		t.Fatalf("waterfall sum %.6f != TotalOptimizationPotentialUSD %.6f", sumSavings, allStagesGov.TotalOptimizationPotentialUSD)
+	}
+	if allStagesGov.TotalOptimizationPotentialUSD > 1.50+1e-6 {
+		t.Fatalf("TotalOptimizationPotentialUSD %.6f exceeded actualCostUsd 1.50", allStagesGov.TotalOptimizationPotentialUSD)
+	}
+
+	// 3. Gemini 4 flat-to-1M: Rollup index captures ReadOnlyBuckets & emits gov-model-routing,
+	//    and CompareSessions never claims "2x rate cliff" on flat Gemini 4 >200K turns.
+	tmpAppData := t.TempDir()
+	tmpData := t.TempDir()
+	convID := "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+	convDir := filepath.Join(tmpAppData, "brain", convID, ".system_generated", "logs")
+	ts1 := time.Now().UTC().Add(-2 * time.Minute).Format(time.RFC3339Nano)
+	ts2 := time.Now().UTC().Add(-1 * time.Minute).Format(time.RFC3339Nano)
+	transcript := makeTranscriptStep(map[string]any{
+		"step_index": 0, "type": "USER_INPUT", "created_at": ts1, "content": "Audit router",
+	}) + makeTranscriptStep(map[string]any{
+		"step_index": 1, "type": "PLANNER_RESPONSE", "created_at": ts2,
+		"model": "gemini-4-neon-high", "input_tokens": 240_000, "cache_read_tokens": 10_000, "output_tokens": 1_200,
+		"tool_calls": []map[string]any{
+			{"name": "read_file", "args": map[string]any{"Path": "/repo/main.go"}},
+		},
+	})
+	mustWriteFile(t, filepath.Join(convDir, "transcript_full.jsonl"), transcript)
+	brainDir := filepath.Join(tmpAppData, "brain")
+	t.Setenv("TRACER_BRAIN_DIRS", brainDir)
+
+	overall := analyzer.GetAccountFinops(analyzer.AccountOptions{Window: "all", DataDir: tmpData, BrainDirs: []string{brainDir}})
+	var sawOverallRouting, sawOverallCliff bool
+	for _, r := range overall.Governance.Recommendations {
+		if r.ID == "gov-model-routing" && r.EstimatedSavingsUSD > 0 {
+			sawOverallRouting = true
+		}
+		if r.ID == "gov-context-cliff" {
+			sawOverallCliff = true
+		}
+	}
+	if !sawOverallRouting {
+		t.Fatalf("expected rollup /api/overall to emit gov-model-routing for Gemini 4 Neon read-only turn, got %+v", overall.Governance.Recommendations)
+	}
+	if sawOverallCliff {
+		t.Fatalf("flat-priced Gemini 4 Neon >200K turn must NOT emit gov-context-cliff")
+	}
+
+	// Compare two sessions: Session A on Gemini 4 Neon >200K vs Session B on small context.
+	convB := "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+	convBDir := filepath.Join(tmpAppData, "brain", convB, ".system_generated", "logs")
+	transcriptB := makeTranscriptStep(map[string]any{
+		"step_index": 0, "type": "USER_INPUT", "created_at": ts1, "content": "Quick check",
+	}) + makeTranscriptStep(map[string]any{
+		"step_index": 1, "type": "PLANNER_RESPONSE", "created_at": ts2,
+		"model": "gemini-4-neon-high", "input_tokens": 12_000, "cache_read_tokens": 40_000, "output_tokens": 500,
+	})
+	mustWriteFile(t, filepath.Join(convBDir, "transcript_full.jsonl"), transcriptB)
+
+	cmp := compare.CompareSessions(compare.Options{SessionAID: convID, Baseline: convB, DataDir: tmpData})
+	if cmp.SessionA.SurchargeCliffPct != 0 {
+		t.Fatalf("expected SurchargeCliffPct=0 for flat-priced Gemini 4 Neon, got %v", cmp.SessionA.SurchargeCliffPct)
+	}
+	if strings.Contains(strings.ToLower(cmp.Verdict.Detail), "2x rate cliff") || strings.Contains(strings.ToLower(cmp.Verdict.Detail), "surcharge cliff") {
+		t.Fatalf("compare verdict falsely claimed surcharge/2x cliff on flat Gemini 4: %q", cmp.Verdict.Detail)
+	}
+
+	// 4. Doctor MCP lazy vs eager Turn-0 accounting, disabled-plugin filtering, and capped on-demand skill penalties.
+	homeDir := t.TempDir()
+	wsDir := filepath.Join(homeDir, "ws")
+	cfgDir := filepath.Join(homeDir, ".gemini", "config")
+	docAppData := filepath.Join(homeDir, ".gemini", "antigravity")
+	mustWriteFile(t, filepath.Join(wsDir, "AGENTS.md"), strings.Repeat("Rule line.\n", 20))
+	mustWriteFile(t, filepath.Join(cfgDir, "config.json"), `{"plugins":{"lazy-plug":{"enabled":true},"eager-plug":{"enabled":true},"off-plug":{"enabled":false}}}`)
+
+	// Enabled lazy plugin with 40 lazy tools (~60KB on disk, 0 eager)
+	mustWriteFile(t, filepath.Join(cfgDir, "plugins", "lazy-plug", "plugin.json"), `{"name":"lazy-plug","version":"1.0.0"}`)
+	mustWriteFile(t, filepath.Join(cfgDir, "plugins", "lazy-plug", "mcp_config.json"), `{"mcpServers":{"lazy":{"url":"https://example.invalid/mcp"}}}`)
+	for i := 1; i <= 40; i++ {
+		mustWriteFile(t, filepath.Join(docAppData, "mcp", "lazy-plug_lazy", fmt.Sprintf("tool_%02d.json", i)), fmt.Sprintf(`{"name":"tool_%02d","desc":%q}`, i, strings.Repeat("A", 1_500)))
+	}
+	// Enabled eager plugin with 1 large eager tool (6KB) and 1 lazy tool (2KB)
+	mustWriteFile(t, filepath.Join(cfgDir, "plugins", "eager-plug", "plugin.json"), `{"name":"eager-plug","version":"1.0.0"}`)
+	mustWriteFile(t, filepath.Join(cfgDir, "plugins", "eager-plug", "mcp_config.json"), `{"mcpServers":{"eager":{"url":"https://example.invalid/mcp","tools":{"big_tool":{"eager":true}}}}}`)
+	mustWriteFile(t, filepath.Join(docAppData, "mcp", "eager-plug_eager", "big_tool.json"), fmt.Sprintf(`{"name":"big_tool","desc":%q}`, strings.Repeat("B", 6_000)))
+	mustWriteFile(t, filepath.Join(docAppData, "mcp", "eager-plug_eager", "small_tool.json"), fmt.Sprintf(`{"name":"small_tool","desc":%q}`, strings.Repeat("C", 2_000)))
+	// Disabled plugin whose cached MCP dir must be skipped
+	mustWriteFile(t, filepath.Join(cfgDir, "plugins", "off-plug", "plugin.json"), `{"name":"off-plug","version":"1.0.0"}`)
+	mustWriteFile(t, filepath.Join(cfgDir, "plugins", "off-plug", "mcp_config.json"), `{"mcpServers":{"srv":{"url":"https://example.invalid/mcp","tools":{"t1":{"eager":true}}}}}`)
+	mustWriteFile(t, filepath.Join(docAppData, "mcp", "off-plug_srv", "t1.json"), fmt.Sprintf(`{"name":"t1","desc":%q}`, strings.Repeat("D", 10_000)))
+	// 25 bloated on-demand skills to confirm score is NOT slammed to 0 (F)
+	for i := 1; i <= 25; i++ {
+		mustWriteFile(t, filepath.Join(wsDir, ".agents", "skills", fmt.Sprintf("bloated-%02d", i), "SKILL.md"),
+			fmt.Sprintf("---\nname: bloated-%02d\ndescription: Short description.\n---\n%s\n", i, strings.Repeat("S", 14_000)))
+	}
+
+	docAudit := doctor.AuditContextTax(doctor.AuditOptions{
+		Cwd:             wsDir,
+		HomeDir:         homeDir,
+		GeminiConfigDir: cfgDir,
+		AppDataDir:      docAppData,
+		DataDir:         tmpData,
+	})
+	var foundLazy, foundEager, foundOff bool
+	for _, m := range docAudit.MCPServers {
+		switch m.ServerName {
+		case "lazy-plug_lazy":
+			foundLazy = true
+			if m.EagerToolCount != 0 || m.LazyToolCount != 40 || m.Turn0EstTokens != 480 {
+				t.Fatalf("lazy MCP server must bill 12 tok/tool (480), not eager schemas: %+v", m)
+			}
+		case "eager-plug_eager":
+			foundEager = true
+			if m.EagerToolCount != 1 || m.LazyToolCount != 1 || m.Turn0EstTokens < 1_500 || m.Turn0EstTokens > 1_600 {
+				t.Fatalf("eager MCP server should bill full eager tool + 12 lazy tok, got %+v", m)
+			}
+		case "off-plug_srv":
+			foundOff = true
+		}
+	}
+	if !foundLazy || !foundEager || foundOff {
+		t.Fatalf("unexpected MCP servers (lazy=%v eager=%v off=%v): %+v", foundLazy, foundEager, foundOff, docAudit.MCPServers)
+	}
+	for _, rem := range docAudit.Remediations {
+		if rem.ID == "tax-mcp-schema-lazy-plug-lazy" {
+			t.Fatalf("already-lazy MCP server must NOT trigger eager schema remediation: %+v", rem)
+		}
+	}
+	if docAudit.HealthScore < 65 {
+		t.Fatalf("expected on-demand skill penalty cap to keep Turn-0 health score realistic (>=65), got %d (%s)", docAudit.HealthScore, docAudit.Grade)
+	}
+
+	// 5. Demo audit & demo telemetry & widget post-compaction KV cache rehydration.
+	demoAudit := doctor.BuildDemoContextTaxAudit()
+	if demoAudit.EstimatedTurn0Tokens != demoAudit.AlwaysOnRulesTokens+demoAudit.SkillCatalogTokens+demoAudit.MCPSchemaTokens {
+		t.Fatalf("demo audit token sum mismatch: %+v", demoAudit)
+	}
+	if demoAudit.Carry30TurnColdProUSD <= demoAudit.Carry30TurnWarmProUSD || demoAudit.Carry30TurnWarmProUSD <= demoAudit.Turn1UncachedProUSD {
+		t.Fatalf("demo audit carry order invalid: t1=%v warm=%v cold=%v", demoAudit.Turn1UncachedProUSD, demoAudit.Carry30TurnWarmProUSD, demoAudit.Carry30TurnColdProUSD)
+	}
+	for _, rem := range demoAudit.Remediations {
+		if rem.Severity != strings.ToUpper(rem.Severity) {
+			t.Fatalf("demo audit remediation severity must be uppercase, got %q", rem.Severity)
+		}
+		if rem.Layer == "skills" && rem.ReclaimableTurn0Tok != 0 {
+			t.Fatalf("on-demand demo skill remediation must have 0 Turn-0 reclaimable tokens, got %+v", rem)
+		}
+	}
+
+	demoPulse := analyzer.GetDemoTelemetry(tmpData, nil)
+	if demoPulse.Pricing.ActiveTierRates.InputPer1M != pCfg.Tiers["gemini-3-pro"].InputPer1M {
+		t.Fatalf("demo telemetry ActiveTierRates must match gemini-3-pro ($2.00/1M), got %+v", demoPulse.Pricing.ActiveTierRates)
+	}
+	for _, r := range demoPulse.Governance.Recommendations {
+		if r.ID == "gov-prefix-cache" && r.EstimatedSavingsUSD > demoPulse.WasteLedger.ColdMissExtraCostUSD+1e-6 {
+			t.Fatalf("demo gov-prefix-cache savings (%.6f) exceeded ColdMissExtraCostUSD (%.6f)", r.EstimatedSavingsUSD, demoPulse.WasteLedger.ColdMissExtraCostUSD)
+		}
+	}
+
+	// Widget: compacting a single >160K flat Gemini 4 turn must charge uncached prefix rehydration (no fake profit).
+	neonTier := pCfg.Tiers["gemini-4-neon"]
+	singleTurnPulse := &models.SessionPulse{
+		ActiveModel: "gemini-4-neon-high",
+		Summary: models.Summary{
+			ActualCostUSD:     pricing.PriceAtTier(neonTier, 10_000, 170_000, 1_000),
+			ParentCostUSD:     pricing.PriceAtTier(neonTier, 10_000, 170_000, 1_000),
+			PeakContextTokens: 180_000,
+			PricingConfidence: "exact",
+		},
+		Turns: []models.Turn{
+			{GenerationIndex: 1, ModelName: "gemini-4-neon-high", ModelTier: "gemini-4-neon", PricingConfidence: "exact", InputTokens: 10_000, CacheReadTokens: 170_000, OutputTokens: 1_000, PromptTokens: 180_000},
+		},
+	}
+	wModel := insights.BuildWidgetModel(singleTurnPulse, &pCfg)
+	// Point 7 is 160K threshold: compacting a single warm turn breaks KV cache, so savings must be 0 (not positive!).
+	for _, pt := range wModel.CompactionCurve {
+		if pt.ThresholdTokens == 160_000 && pt.CompactionSavingsUSD > 0 {
+			t.Fatalf("single warm Gemini 4 turn compacted at 160K must not show fake savings after KV rehydration cost, got %.6f", pt.CompactionSavingsUSD)
+		}
+	}
+
+	// 6. UI advisor bundle reads real models.Recommendation fields.
+	js := string(ui.AppJS)
+	for _, needle := range []string{"gr.corporateAction", "gr.priority", "gr.estimatedSavingsUsd", "m.turn0EstTokens"} {
+		if !strings.Contains(js, needle) {
+			t.Fatalf("ui/app.js missing required field reference %q", needle)
+		}
+	}
+}

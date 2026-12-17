@@ -58,12 +58,16 @@ type MCPServerTaxItem struct {
 	ServerName        string  `json:"serverName"`
 	Path              string  `json:"path"`
 	ToolCount         int     `json:"toolCount"`
+	EagerToolCount    int     `json:"eagerToolCount,omitempty"`
+	LazyToolCount     int     `json:"lazyToolCount,omitempty"`
 	SchemaBytes       int64   `json:"schemaBytes"`
+	EagerSchemaBytes  int64   `json:"eagerSchemaBytes,omitempty"`
 	InstructionsBytes int64   `json:"instructionsBytes,omitempty"`
 	LargestToolName   string  `json:"largestToolName,omitempty"`
 	LargestToolBytes  int64   `json:"largestToolBytes,omitempty"`
 	EagerEstTokens    int64   `json:"eagerEstTokens"`
 	LazyCatalogToks   int64   `json:"lazyCatalogToks"`
+	Turn0EstTokens    int64   `json:"turn0EstTokens"`
 	Carry30TurnProUSD float64 `json:"carry30TurnProUsd"`
 }
 
@@ -92,6 +96,7 @@ type ContextTaxAudit struct {
 	SkillCatalogTokens       int64              `json:"skillCatalogTokens"`
 	BloatedSkillCount        int                `json:"bloatedSkillCount"`
 	MCPSchemaTokens          int64              `json:"mcpSchemaTokens"`
+	MCPWorstCaseSchemaTokens int64              `json:"mcpWorstCaseSchemaTokens,omitempty"`
 	EstimatedTurn0Tokens     int64              `json:"estimatedTurn0Tokens"`
 	CliffHeadroomConsumedPct float64            `json:"cliffHeadroomConsumedPct"`
 	Turn1UncachedProUSD      float64            `json:"turn1UncachedProUsd"`

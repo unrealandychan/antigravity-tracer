@@ -319,8 +319,10 @@ func BuildWidgetModel(pulse *models.SessionPulse, pCfg *pricing.Config) models.W
 			simIn := actualIn - dropFromIn
 			simPrompt := simIn + simCache
 
+			compactedThisTurn := false
 			if simPrompt > target {
 				simCompactions++
+				compactedThisTurn = true
 				simParentCost += (2500.0 / 1_000_000.0) * tier.OutputPer1M
 				if simCache > retainedTokens {
 					simCache = retainedTokens
@@ -341,11 +343,16 @@ func BuildWidgetModel(pulse *models.SessionPulse, pCfg *pricing.Config) models.W
 				droppedCarryTokens = 0
 			}
 
-			simTurnCost := pricing.PriceAtTier(tier, simIn, simCache, outTok)
+			billIn, billCache := simIn, simCache
+			if compactedThisTurn {
+				billIn = simIn + simCache
+				billCache = 0
+			}
+			simTurnCost := pricing.PriceAtTier(tier, billIn, billCache, outTok)
 			simParentCost += simTurnCost
 
 			if pricingConf != "estimated_auto" && tConf == "exact" && t.IsReadOnlyExploration && !pricing.IsFlashTier(tierID) {
-				simFlashCost := pricing.PriceAtTier(flashTier, simIn, simCache, outTok)
+				simFlashCost := pricing.PriceAtTier(flashTier, billIn, billCache, outTok)
 				rawTurnFlash += math.Max(0, simTurnCost-simFlashCost)
 			}
 		}
@@ -614,7 +621,7 @@ func RenderWidgetHTML(wm models.WidgetModel) string {
       </div>
     </div>
 
-    <p class="note">Keep Pro for code-writing, security review, and multi-file debugging.</p>
+    <p class="note">Keep Pro/Frontier for code-writing, security review, and multi-file debugging.</p>
   </div>
 
   <script>

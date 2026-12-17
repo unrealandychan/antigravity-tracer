@@ -69,6 +69,18 @@ var allowedCLIFlags = map[string]bool{
 	"--cliff-warn-tokens":  true,
 	"--enable-cliff-warn":  true,
 	"--disable-cliff-warn": true,
+	"--enable-bloat-guard": true,
+	"--disable-bloat-guard": true,
+	"--large-file-kb":      true,
+	"--tier":               true,
+	"--input":              true,
+	"--cache":              true,
+	"--output":             true,
+	"--long-input":         true,
+	"--long-cache":         true,
+	"--long-output":        true,
+	"--currency":           true,
+	"--from-file":          true,
 	"--ask-every":          true,
 	"--reset":              true,
 	"--port":               true,
@@ -88,8 +100,8 @@ var allowedSlashCommands = map[string]bool{
 	"/automation":       true,
 	"/plugin":           true,
 	"/tracer":           true,
-	"/tracer-doctor":    true,
-	"/tracer-pr":        true,
+	"/tracer-analyze":   true,
+	"/tracer-pricing":   true,
 	"/hud":              true,
 }
 
@@ -264,7 +276,7 @@ func ValidateRecommendationNarrative(prose string, gov models.GovernanceReport) 
 			base := strings.ToLower(filepath.Base(cfgTok))
 			if !allowedConfigBasenames[base] {
 				surfacePassed = false
-				surfaceViolation = fmt.Sprintf("invented config file %q is not a real Antigravity or Pulse configuration surface", cfgTok)
+				surfaceViolation = fmt.Sprintf("invented config file %q is not a real Antigravity or Tracer configuration surface", cfgTok)
 				break
 			}
 		}
@@ -272,7 +284,7 @@ func ValidateRecommendationNarrative(prose string, gov models.GovernanceReport) 
 			for _, fl := range cliLongFlagRe.FindAllString(lowerProse, -1) {
 				if !allowedCLIFlags[fl] {
 					surfacePassed = false
-					surfaceViolation = fmt.Sprintf("invented CLI flag %q is not supported by Antigravity or Pulse", fl)
+					surfaceViolation = fmt.Sprintf("invented CLI flag %q is not supported by Antigravity or Tracer", fl)
 					break
 				}
 			}
@@ -293,7 +305,7 @@ func ValidateRecommendationNarrative(prose string, gov models.GovernanceReport) 
 		if surfacePassed && hasActionable {
 			hasValidSurface := false
 			realTokens := []string{
-				"/compact", "/tracer-doctor", "/tracer-pr",
+				"/compact", "/tracer", "/tracer-analyze", "/tracer-pricing",
 				".agents/plugins.json", "plugins.json", "config.json", "mcp_config.json",
 				"hooks.json", "budgets.json", "sidecar.json", ".agents/agents/",
 				"customization://", "sidecar://dashboard",
