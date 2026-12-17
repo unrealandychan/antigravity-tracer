@@ -104,7 +104,7 @@
 
       <div class="signal-cell" data-tip="context_cliff_200k">
         <div class="signal-label-row">
-          <span class="signal-label">200K Cliff Fill</span>
+          <span class="signal-label">Context Fill (200K Guide)</span>
           <span id="kpi-cliff-badge" class="signal-tag">Healthy</span>
         </div>
         <div class="signal-figure-line">
@@ -179,7 +179,7 @@
       <div class="signal-cell">
         <div class="signal-label">Active Pricing Card</div>
         <div id="diag-signal-pricing" class="signal-figure">Default</div>
-        <div class="signal-sub mono">200K surcharge cliff active</div>
+        <div class="signal-sub mono">Gemini 4 flat to 1M · Pro &gt;200K tiered</div>
       </div>
       <div class="signal-cell">
         <div class="signal-label">Turn-0 Static Tax</div>
@@ -240,7 +240,7 @@
                 <div class="chart-legend" aria-hidden="true">
                   <span class="legend-item"><i class="swatch swatch-cache"></i>Cached Prompt</span>
                   <span class="legend-item"><i class="swatch swatch-input"></i>Uncached Input</span>
-                  <span class="legend-item"><i class="swatch swatch-cliff"></i>200K Cliff</span>
+                  <span class="legend-item"><i class="swatch swatch-cliff"></i>&gt;200K Context</span>
                 </div>
               </div>
               <div id="timeline-hover-readout" class="hover-readout mono" aria-live="polite">Hover or focus any turn to inspect exact measured tokens</div>
@@ -726,7 +726,7 @@
             </div>
             <div class="doctor-budget-meta mono">
               <span id="doctor-rules-budget">Rules: — / 20K</span>
-              <span id="doctor-cliff-share">Cliff headroom used: —</span>
+              <span id="doctor-cliff-share">200K guide used: —</span>
             </div>
           </div>
           <div class="signal-track is-surface" aria-hidden="true">
@@ -765,10 +765,10 @@
               </div>
               <label class="checkbox-row">
                 <input id="budget-cliff-enabled" type="checkbox">
-                <span>Warn before crossing 200K pricing cliff</span>
+                <span>Warn on high context (&gt;170K) &amp; cold-cache /compact windows</span>
               </label>
               <div class="form-row">
-                <label for="budget-cliff-tokens" class="field-label">Cliff Alert Threshold (tokens)</label>
+                <label for="budget-cliff-tokens" class="field-label">Context Alert Threshold (tokens)</label>
                 <input id="budget-cliff-tokens" type="number" step="5000" min="50000" max="200000" class="control-input mono" placeholder="180000">
               </div>
               <label class="checkbox-row">

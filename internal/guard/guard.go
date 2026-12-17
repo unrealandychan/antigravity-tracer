@@ -453,18 +453,27 @@ func RunHookCLI(args []string, stdin io.Reader, stdout io.Writer, onStop func(da
 				if effModel == "" {
 					effModel = modelName
 				}
-				if shouldWarnCliff(dataDir, effModel) && wm.LatestContextTokens >= cfg.CliffWarnTokens && wm.LastCliffWarnCompaction != wm.Compactions {
+				if wm.LatestContextTokens >= cfg.CliffWarnTokens && wm.LastCliffWarnCompaction != wm.Compactions {
 					wm.LastCliffWarnCompaction = wm.Compactions
 					_ = saveWatermark(dataDir, wm)
 					modelLabel := effModel
 					if strings.TrimSpace(modelLabel) == "" {
 						modelLabel = "auto"
 					}
-					msg := fmt.Sprintf(
-						"[Antigravity Tracer] Active context reached %.1fK / 200K tokens on %s (above >200K, Pro input & cache-read rates double 2x). Consider running /compact before continuing heavy multi-turn work.",
-						float64(wm.LatestContextTokens)/1000.0,
-						modelLabel,
-					)
+					var msg string
+					if shouldWarnCliff(dataDir, effModel) {
+						msg = fmt.Sprintf(
+							"[Antigravity Tracer] Active context reached %.1fK / 200K tokens on %s (above >200K, Pro input & cache-read rates double 2x). Consider running /compact before continuing heavy multi-turn work.",
+							float64(wm.LatestContextTokens)/1000.0,
+							modelLabel,
+						)
+					} else {
+						msg = fmt.Sprintf(
+							"[Antigravity Tracer] Active context reached %.1fK tokens on %s (flat-priced on Gemini 4, but >170K–200K increases latency and context rot). Consider running /compact at the next milestone.",
+							float64(wm.LatestContextTokens)/1000.0,
+							modelLabel,
+						)
+					}
 					// Emit ephemeralMessage rather than systemMessage so Turn-0 prefix cache stays intact.
 					out, err := json.Marshal(struct {
 						InjectSteps []struct {

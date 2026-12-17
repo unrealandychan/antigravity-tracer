@@ -30,7 +30,7 @@
     tips_toggle: {
       title: 'Metric Glossary Tooltips',
       what: 'Toggles plain-English metric explanations when hovering or focusing labeled telemetry elements.',
-      why: 'Why it matters: Makes FinOps terms like 200K cliff and warm cache hit rate clear for every reader.',
+      why: 'Why it matters: Makes FinOps terms like 200K context guide and warm cache hit rate clear for every reader.',
     },
     local_export: {
       title: 'Sanitized Local Export',
@@ -38,9 +38,9 @@
       why: 'Why it matters: Produces clean, client-shareable cost receipts with zero raw prompts or secrets.',
     },
     clearance_status: {
-      title: 'Session Clearance Status',
-      what: 'Instant operational status derived from 200K context headroom across the parent and all subagents: CLEAR, WATCH, or CLIFF.',
-      why: 'Why it matters: Signals in one glance whether you should run /compact before paying long-context surcharges.',
+      title: 'Session Context Health Status',
+      what: 'Instant context-hygiene status derived from 200K context headroom across the parent and all subagents: CLEAR, WATCH, or HIGH.',
+      why: 'Why it matters: Gemini 4 & 3.x Flash are flat-priced to 1M, but crossing 200K increases latency and context rot (and triggers 1.5x–2x surcharges on Gemini 3.1/2.5 Pro).',
     },
     cost_reconciliation: {
       title: 'Parent + Subagent Cost Reconciliation',
@@ -68,14 +68,14 @@
       why: 'Why it matters: Tracks true end-to-end cost of the task including every spawned worker.',
     },
     context_cliff_200k: {
-      title: '200K Long-Context Pricing Cliff',
-      what: 'Active parent context fill versus the 200,000-token threshold, plus peak fill and >200K turns across the entire agent tree.',
-      why: 'Why it matters: Crossing 200K triggers 1.5x–2x surcharge pricing on Pro and Balanced tiers for every subsequent turn.',
+      title: '200K Context Hygiene Guide',
+      what: 'Active parent context fill versus the 200,000-token context-rot benchmark, plus peak fill and >200K turns across the entire agent tree.',
+      why: 'Why it matters: Gemini 4 (Carbon/Argon/Neon/Hydrogen) & 3.x Flash are flat-priced to 1M (no >200K surcharge), but staying under 200K prevents attention degradation and latency spikes. (Gemini 3.1 Pro & legacy 2.5 Pro still surcharge 1.5x–2x above 200K.)',
     },
     warm_cache_hit: {
       title: 'Warm Prompt Cache Hit Rate',
       what: 'Share of prompt tokens served from warm prefix cache across steady-state turns (excluding Turn 1 and post-compaction rebuilds).',
-      why: 'Why it matters: Warm prefix caching cuts prompt input cost by 75%+; sudden drops reveal prefix mutations or TTL expiries.',
+      why: 'Why it matters: Warm prefix caching cuts prompt input cost by 90–95% on Gemini 4 & 3.x; sudden drops reveal prefix mutations or TTL expiries.',
     },
     turns_subagents: {
       title: 'Turns, Subagents & Errors',
@@ -84,7 +84,7 @@
     },
     turn_timeline: {
       title: 'Turn-by-Turn Context & Cache Profile',
-      what: 'Stacked vector profile showing cached prompt tokens versus fresh uncached input per generation against the 200K cliff line.',
+      what: 'Stacked vector profile showing cached prompt tokens versus fresh uncached input per generation against the 200K context-hygiene guide line.',
       why: 'Why it matters: Makes context growth, compaction drops, and cold cache flushes immediately visible.',
     },
     turn_ledger: {
@@ -114,7 +114,7 @@
     },
     turn_cost: {
       title: 'Turn Rate-Card Cost (USD)',
-      what: 'Deterministic USD cost for this turn using your active local pricing.json tier rates (including >200K surcharge if applicable).',
+      what: 'Deterministic USD cost for this turn using your active local pricing.json tier rates (flat to 1M on Gemini 4 & 3.x Flash; >200K surcharge applies only to Gemini 3.1/2.5 Pro).',
       why: 'Why it matters: Pinpoints exact expensive turns so optimization targets real drivers.',
     },
     model_breakdown: {
@@ -130,7 +130,7 @@
     context_breakdown: {
       title: 'Estimated Context Breakdown',
       what: 'Byte-proportioned estimate showing how files, system rules, shell outputs, and subagent payloads fill the latest prompt window.',
-      why: 'Why it matters: Identifies which input category is pushing the session toward the 200K cliff.',
+      why: 'Why it matters: Identifies which input category is driving context growth and forward carry cost.',
     },
     avoidable_waste: {
       title: 'Avoidable Waste Total',
@@ -139,7 +139,7 @@
     },
     waste_signals: {
       title: 'Waste & Reliability Signals',
-      what: 'Specific cold cache misses, duplicate file reads, and >200K surcharge events detected in the session.',
+      what: 'Specific cold cache misses, duplicate file reads, and >200K surcharge events (on Pro tiers that surcharge) detected in the session.',
       why: 'Why it matters: Gives concrete, turn-referenced actions to reduce token burn.',
     },
     tools_breakdown: {
@@ -184,22 +184,22 @@
     },
     model_tier_mix: {
       title: 'Model Tier Mix',
-      what: 'Distribution of generations and USD spend across Flash-Lite, Flash, Balanced, and Pro tiers.',
+      what: 'Distribution of generations and USD spend across Gemini 4 (Carbon/Neon/Hydrogen), Gemini 3.x, Claude 5.5, and legacy tiers.',
       why: 'Why it matters: Verifies whether routine read-only tasks are routed to lighter tiers.',
     },
     pricing_rate_card: {
       title: 'Local Pricing Rate Card',
-      what: 'Editable USD-per-1M-token rates stored locally in pricing.json for standard and >200K tiers.',
+      what: 'Editable USD-per-1M-token rates stored locally in pricing.json (Gemini 4 & 3.x Flash are flat to 1M; >200K columns apply only to Gemini 3.1/2.5 Pro or custom overrides).',
       why: 'Why it matters: Lets you match custom negotiated rates or updated provider list prices with instant recalculation.',
     },
     turn0_doctor: {
       title: 'Turn-0 Context Tax Doctor',
       what: 'Audits static prompt overhead from local rules, plugins, skills, and MCP tool schemas against a 20K budget.',
-      why: 'Why it matters: Turn-0 bloat is paid on every turn of every session and reduces headroom before the 200K cliff.',
+      why: 'Why it matters: Turn-0 bloat is paid on every turn of every session and consumes working context headroom.',
     },
     budget_guardrail: {
-      title: 'Local Session Budget Guardrail',
-      what: 'Opt-in local alerts for maximum session USD spend, pre-cliff token warnings (plus cold-cache /compact hints), and unbounded large-file reads.',
+      title: 'Local Session Budget & Context Guardrail',
+      what: 'Opt-in local alerts for maximum session USD spend, context-rot / cold-cache /compact hints, and unbounded large-file reads.',
       why: 'Why it matters: Prevents runaway spend and context bloat at ingestion time while keeping every check 100% local.',
     },
     privacy_verification: {
@@ -894,7 +894,7 @@
     const treePeak = Number(summary.treePeakContextTokens || summary.peakContextTokens) || 0;
     const cliffTurns = Number(summary.treeLongContextGenerations) || 0;
     if (latest >= CRIT_TOKENS || cliffTurns > 0) {
-      return { code: 'CLIFF', cls: 'is-crit', tag: cliffTurns > 0 ? cliffTurns + ' >200K' : 'Near Cliff' };
+      return { code: 'HIGH', cls: 'is-crit', tag: cliffTurns > 0 ? cliffTurns + ' >200K' : 'Near 200K' };
     }
     if (latest >= WARN_TOKENS || treePeak >= WARN_TOKENS) {
       return { code: 'WATCH', cls: 'is-warn', tag: 'Watch 200K' };
@@ -1141,7 +1141,7 @@
 
     const cliffY = yOf(CLIFF_TOKENS);
     svg += '<line x1="' + padL + '" y1="' + cliffY.toFixed(1) + '" x2="' + (W - padR) + '" y2="' + cliffY.toFixed(1) + '" stroke="var(--series-cliff)" stroke-width="1.6" stroke-dasharray="6 4"/>';
-    svg += '<text x="' + (W - padR - 2) + '" y="' + (cliffY - 6).toFixed(1) + '" text-anchor="end" font-size="' + axisFont + '" font-weight="700" fill="var(--series-cliff)" font-family="var(--font-mono)">200K CLIFF</text>';
+    svg += '<text x="' + (W - padR - 2) + '" y="' + (cliffY - 6).toFixed(1) + '" text-anchor="end" font-size="' + axisFont + '" font-weight="700" fill="var(--series-cliff)" font-family="var(--font-mono)">200K GUIDE</text>';
 
     const labelStep = n > 24 ? Math.ceil(n / 12) : n > 12 ? 2 : 1;
     turns.forEach(function (t, idx) {
@@ -2200,7 +2200,7 @@
     const rulesBudget = Number(a.rulesBudgetTokens) || 20000;
     const rulesTok = Number(a.alwaysOnRulesTokens) || 0;
     document.getElementById('doctor-rules-budget').textContent = 'Rules: ' + fmtTokens(rulesTok) + ' / ' + fmtTokens(rulesBudget);
-    document.getElementById('doctor-cliff-share').textContent = 'Cliff headroom used: ' + fmtPct(a.cliffHeadroomConsumedPct);
+    document.getElementById('doctor-cliff-share').textContent = '200K guide used: ' + fmtPct(a.cliffHeadroomConsumedPct);
 
     const bar = document.getElementById('doctor-budget-bar');
     const pct = Math.min(100, (rulesTok / rulesBudget) * 100);
@@ -2435,8 +2435,12 @@
       if ((s.latestContextTokens || 0) >= 160000 || surchargeTurns > 0) {
         recs.push({
           sev: surchargeTurns > 0 ? 'HIGH' : 'MEDIUM',
-          title: 'Context reached ' + fmtTokens(s.treePeakContextTokens || s.latestContextTokens) + ' tokens (' + surchargeTurns + ' >200K surcharge turns)',
-          action: 'Run /compact between major milestones to keep context crisp and avoid >200K surcharge tiers.',
+          title: surchargeTurns > 0
+            ? 'Context reached ' + fmtTokens(s.treePeakContextTokens || s.latestContextTokens) + ' tokens (' + surchargeTurns + ' >200K Pro surcharge turns)'
+            : 'Context reached ' + fmtTokens(s.treePeakContextTokens || s.latestContextTokens) + ' tokens (context-rot zone; flat-priced on Gemini 4)',
+          action: surchargeTurns > 0
+            ? 'Run /compact between milestones to keep context crisp and avoid >200K Pro surcharge tiers.'
+            : 'Gemini 4 has no >200K price surcharge, but running /compact at milestones or after 5m idle cuts latency and per-turn token carry.',
           impact: surchargeExtraUsd > 0 ? fmtUSD(surchargeExtraUsd) + ' surcharge' : '',
         });
       }
